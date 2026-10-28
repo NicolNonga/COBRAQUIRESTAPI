@@ -12,6 +12,7 @@ export interface ClaimedMessage {
   attempts: number;
   maxAttempts: number;
   requestId: string | null;
+  tenantId: number | null;
   createdAt: Date;
 }
 
@@ -40,7 +41,7 @@ export class OutboxStore extends BaseTypeOrmRepository {
            LIMIT $2
            FOR UPDATE SKIP LOCKED)
         RETURNING o.id, o.type, o.payload, o.encrypted, o.attempts, o.max_attempts AS "maxAttempts",
-                  o.request_id AS "requestId", o.created_at AS "createdAt"`,
+                  o.request_id AS "requestId", o.tenant_id AS "tenantId", o.created_at AS "createdAt"`,
       [workerId, batchSize, leaseSeconds, skipTypes],
     ).then((r: unknown[]) => (Array.isArray(r[0]) ? (r[0] as ClaimedMessage[]) : (r as ClaimedMessage[])));
   }
@@ -114,9 +115,10 @@ export class OutboxStore extends BaseTypeOrmRepository {
 
   // ---------------- administração ----------------
 
-  async stats(): Promise<Record<string, number>> {
+  /** `tenantOnly`: ecrã da empresa; sem ele (limpeza da plataforma) conta todas */
+  async stats(tenantOnly = false): Promise<Record<string, number>> {
     const rows: Array<{ status: string; n: number }> = await this.manager.query(
-      'SELECT status, count(*)::int AS n FROM outbox_messages GROUP BY status',
+      `SELECT status, count(*)::int AS n FROM outbox_messages ${tenantOnly ? 'WHERE tenant_id = app_tenant_id()' : ''} GROUP BY status`,
     );
     return Object.fromEntries(rows.map((r) => [r.status, r.n]));
   }
@@ -128,6 +130,7 @@ export class OutboxStore extends BaseTypeOrmRepository {
       .orderBy('o.created_at', 'DESC')
       .take(limit)
       .skip(offset);
+    qb.where('o.tenant_id = app_tenant_id()');
     if (status) qb.andWhere('o.status = :status', { status });
     if (type) qb.andWhere('o.type = :type', { type });
     const [data, total] = await qb.getManyAndCount();
@@ -138,7 +141,7 @@ export class OutboxStore extends BaseTypeOrmRepository {
   async retry(ids: string[]): Promise<number> {
     const [, n] = await this.manager.query(
       `UPDATE outbox_messages SET status = 'PENDING', attempts = 0, available_at = now(), last_error = NULL, processed_at = NULL
-        WHERE id = ANY($1::uuid[]) AND status = 'DEAD' AND (payload IS NOT NULL)`,
+        WHERE id = ANY($1::uuid[]) AND status = 'DEAD' AND (payload IS NOT NULL) AND tenant_id = app_tenant_id()`,
       [ids],
     );
     return n;

@@ -58,7 +58,7 @@ export class CreateContactUseCase {
       // limite de contactos por processo definido na régua master (o lock do processo serializa registos simultâneos)
       const limits = await this.policies.limitsForProcess(input.processe_id);
       if (limits?.maxContactsPerProcess != null && limits.contactsCount >= limits.maxContactsPerProcess) {
-        throw new BusinessRuleError(`Limite de ${limits.maxContactsPerProcess} contactos por processo atingido (régua master). Fale com o gestor.`);
+        throw new BusinessRuleError(`Limite de ${limits.maxContactsPerProcess} contactos por processo atingido (regras dos planos). Fale com o gestor.`);
       }
       const id = await this.contacts.create({
         processId: input.processe_id,

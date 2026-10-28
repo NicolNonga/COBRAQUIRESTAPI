@@ -62,6 +62,8 @@ export const P = {
   LADDER_MANAGE: 'collection_ladder_manage_permission',
   LADDER_RUN: 'collection_ladder_run_permission',
   POLICY_MANAGE: 'collection_policy_manage_permission',
+  REMINDER_SEND: 'collection_reminder_send_permission',
+  REMINDER_EXCEPTION_MANAGE: 'collection_reminder_exception_manage_permission',
 
   USER_VIEW: 'user_view_permission',
   USER_CREATE: 'user_create_permission',
@@ -161,7 +163,9 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
   { group: 'Régua de cobrança', slug: P.LADDER_MANAGE, name: 'Gerir réguas de cobrança', description: 'Criar, editar, activar, desactivar e arquivar réguas.', defaultRoles: [GESTOR] },
   { group: 'Régua de cobrança', slug: P.LADDER_RUN, name: 'Executar régua manualmente', description: 'Correr a régua de cobrança agora, sem esperar pelo horário automático.' },
 
-  { group: 'Régua de cobrança', slug: P.POLICY_MANAGE, name: 'Definir a régua master', description: 'Alterar os limites de dias, prazos, canais, contactos e passos obrigatórios que todas as réguas têm de cumprir.' },
+  { group: 'Régua de cobrança', slug: P.POLICY_MANAGE, name: 'Definir a régua de cobrança e as regras dos planos', description: 'Alterar a régua de cobrança (linhas, canais, intervalo entre mensagens, prazos) e as regras dos planos de tarefas dos agentes.' },
+  { group: 'Régua de cobrança', slug: P.REMINDER_SEND, name: 'Aprovar lembretes de parcelas', description: 'Ver os lembretes de parcelas dos clientes em excepção e enviá-los ao cliente ou dispensá-los.', defaultRoles: ALL },
+  { group: 'Régua de cobrança', slug: P.REMINDER_EXCEPTION_MANAGE, name: 'Gerir clientes em excepção nos lembretes', description: 'Escolher os clientes em que os lembretes de parcelas só saem depois de o agente aprovar.' },
 
   // Utilizadores e acessos
   { group: 'Utilizadores e acessos', slug: P.USER_VIEW, name: 'Ver utilizadores', description: 'Consultar a lista de utilizadores da plataforma.', defaultRoles: [GESTOR] },

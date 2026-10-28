@@ -7,6 +7,7 @@ import {
   AGING_BUCKETS, AgingBucket, bucketLabel, bucketOf, cei, CONTACT_STATUS_LABEL, costToCollect, dso, LOSS_THRESHOLD_DAYS, pct,
 } from '../domain/kpi-formulas';
 import { SqlReportQueries } from '../infrastructure/sql-report.queries';
+import { tenantQuery } from '@/infrastructure/database/transaction-context';
 
 export interface ReportFilter {
   from?: string;
@@ -146,7 +147,7 @@ export class ReportsService {
   }
 
   private async matured(from: string, to: string, org: number | null) {
-    const [r] = await this.ds.query(
+    const [r] = await tenantQuery(this.ds, 
       `SELECT COALESCE(sum(i.amount), 0)::numeric(18,2)::text AS amount, count(*)::int AS count
          FROM invoices i JOIN invoice_states s ON s.id = i.invoice_state_id JOIN debtors d ON d.id = i.debtor_id
         WHERE i.currency_id = (SELECT id FROM currencies WHERE code = $1) AND s.code <> 'CANCELLED'
@@ -196,6 +197,7 @@ export class ReportsService {
     if (state === 'IN_DISPUTE') return 'Em disputa';
     if (neg === 'ACTIVE') return 'Acordo em vigor';
     if (neg === 'PENDING_APPROVAL') return 'Acordo por aprovar';
+    if (neg === 'PENDING_CLIENT') return 'Acordo à espera do cliente';
     if (neg === 'BROKEN') return 'Acordo quebrado';
     if (state === 'PARTIALLY_PAID') return 'Pago parcialmente';
     return state === 'PENDING' ? 'A vencer' : 'Em cobrança';

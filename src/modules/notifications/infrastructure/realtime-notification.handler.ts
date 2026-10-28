@@ -6,6 +6,7 @@ import { MessageTypes, NotificationCreatedPayload } from '@/shared/application/o
 import { RealTimeNotifier } from '@/shared/application/real-time-notifier.port';
 import { NOTIFICATION_CREATED_EVENT } from '../application/notification-publisher.service';
 import { NotificationOrmEntity } from './notification.orm-entity';
+import { inTenantTx } from '@/infrastructure/database/transaction-context';
 
 /**
  * Entrega em tempo real (Socket.IO) das notificações já persistidas.
@@ -19,7 +20,7 @@ export class RealtimeNotificationHandler implements MessageHandler<NotificationC
 
   async handle(message: OutboxEnvelope<NotificationCreatedPayload>): Promise<void> {
     // 1 query para todas as notificações do evento (sem N+1)
-    const rows = await this.ds.getRepository(NotificationOrmEntity).findBy({ id: In(message.payload.notificationIds) });
+    const rows = await inTenantTx(this.ds, (m) => m.getRepository(NotificationOrmEntity).findBy({ id: In(message.payload.notificationIds) }));
     rows.forEach((n) => this.realtime.emitToUser(n.userId, NOTIFICATION_CREATED_EVENT, n));
   }
 }

@@ -33,6 +33,7 @@ import {
   SettingsPatch,
 } from '../domain/integration.repository';
 import { ReviewKind } from '../domain/reconciliation';
+import { tenantQuery } from '@/infrastructure/database/transaction-context';
 
 /* ───────────────────────────── configuração (linha única) ───────────────────────────── */
 
@@ -48,7 +49,7 @@ export class TypeOrmIntegrationSettingsRepository extends BaseTypeOrmRepository 
   }
 
   private async load(lock: boolean): Promise<IntegrationSettings> {
-    const [row] = await this.manager.query(`SELECT ${SETTINGS_COLS} FROM integration_settings WHERE id = 1${lock ? ' FOR UPDATE' : ''}`);
+    const [row] = await this.manager.query(`SELECT ${SETTINGS_COLS} FROM integration_settings WHERE id = app_tenant_id()${lock ? ' FOR UPDATE' : ''}`);
     const companies: CompanyCreditor[] = await this.manager.query(
       `SELECT c.company_code AS "companyCode", c.organization_id AS "organizationId", o.name AS "organizationName"
          FROM integration_company_creditors c JOIN organizations o ON o.id = c.organization_id ORDER BY c.company_code`,
@@ -69,7 +70,7 @@ export class TypeOrmIntegrationSettingsRepository extends BaseTypeOrmRepository 
           provider = COALESCE($1::varchar, provider), config = COALESCE($2::jsonb, config), auto_close = COALESCE($3::boolean, auto_close),
           import_debtors = COALESCE($4::boolean, import_debtors), interval_minutes = COALESCE($5::int, interval_minutes),
           updated_by_id = $6, version = version + 1, updated_at = now()
-        WHERE id = 1 AND version = $7`,
+        WHERE id = app_tenant_id() AND version = $7`,
       [p.provider ?? null, p.config ? JSON.stringify(p.config) : null, p.autoClose ?? null, p.importDebtors ?? null, p.intervalMinutes ?? null, userId, expectedVersion],
     );
     return n > 0;
@@ -92,7 +93,7 @@ export class TypeOrmIntegrationSettingsRepository extends BaseTypeOrmRepository 
         [r.name.slice(0, 200), (r.email ?? '').slice(0, 254), (r.phone ?? '').slice(0, 30), r.address ?? ''],
       );
       await this.manager.query(
-        `INSERT INTO integration_company_creditors (company_code, organization_id) VALUES ($1, $2) ON CONFLICT (company_code) DO NOTHING`,
+        `INSERT INTO integration_company_creditors (company_code, organization_id) VALUES ($1, $2) ON CONFLICT (tenant_id, company_code) DO NOTHING`,
         [r.companyCode, org.id],
       );
       out.set(r.companyCode, org.id);
@@ -102,7 +103,7 @@ export class TypeOrmIntegrationSettingsRepository extends BaseTypeOrmRepository 
 
   async setCredentials(encrypted: string | null, userId: number): Promise<void> {
     await this.manager.query(
-      'UPDATE integration_settings SET credentials_enc = $1, updated_by_id = $2, version = version + 1, updated_at = now() WHERE id = 1',
+      'UPDATE integration_settings SET credentials_enc = $1, updated_by_id = $2, version = version + 1, updated_at = now() WHERE id = app_tenant_id()',
       [encrypted, userId],
     );
   }
@@ -113,13 +114,13 @@ export class TypeOrmIntegrationSettingsRepository extends BaseTypeOrmRepository 
               next_run_at = CASE WHEN $5::boolean THEN $4::timestamptz ELSE next_run_at END,
               consecutive_failures = CASE WHEN $1::varchar = 'ACTIVE' THEN 0 ELSE consecutive_failures END,
               version = version + 1, updated_at = now()
-        WHERE id = 1`,
+        WHERE id = app_tenant_id()`,
       [status, userId, opts.actorUserId ?? null, opts.nextRunAt ?? null, opts.nextRunAt !== undefined],
     );
   }
 
   async saveCursor(key: string, value: string): Promise<void> {
-    await this.manager.query(`UPDATE integration_settings SET cursors = cursors || jsonb_build_object($1::text, $2::text) WHERE id = 1`, [key, value]);
+    await this.manager.query(`UPDATE integration_settings SET cursors = cursors || jsonb_build_object($1::text, $2::text) WHERE id = app_tenant_id()`, [key, value]);
   }
 
   async recordOutcome(o: { ok: boolean; full: boolean; nextRunAt: Date }): Promise<number> {
@@ -129,7 +130,7 @@ export class TypeOrmIntegrationSettingsRepository extends BaseTypeOrmRepository 
               last_full_run_at = CASE WHEN $1::boolean AND $2::boolean THEN now() ELSE last_full_run_at END,
               consecutive_failures = CASE WHEN $1::boolean THEN 0 ELSE consecutive_failures + 1 END,
               next_run_at = $3::timestamptz
-        WHERE id = 1 RETURNING consecutive_failures AS "failures"`,
+        WHERE id = app_tenant_id() RETURNING consecutive_failures AS "failures"`,
       [o.ok, o.full, o.nextRunAt],
     );
     return row.failures;
@@ -147,14 +148,14 @@ export class TypeOrmIntegrationRunRepository implements IntegrationRunRepository
   constructor(@InjectDataSource() private readonly ds: DataSource) {}
 
   async failStale(): Promise<number> {
-    const [, n] = await this.ds.query(
+    const [, n] = await tenantQuery(this.ds, 
       `UPDATE integration_runs SET status = 'FAILED', finished_at = now(), error = 'Execução interrompida (a API parou a meio)' WHERE status = 'RUNNING'`,
     );
     return n;
   }
 
   async start(r: { trigger: RunTrigger; mode: RunMode; provider: string; triggeredById: number | null }): Promise<number> {
-    const [row] = await this.ds.query(
+    const [row] = await tenantQuery(this.ds, 
       'INSERT INTO integration_runs (trigger, mode, provider, triggered_by_id) VALUES ($1, $2, $3, $4) RETURNING id::int AS id',
       [r.trigger, r.mode, r.provider, r.triggeredById],
     );
@@ -162,7 +163,7 @@ export class TypeOrmIntegrationRunRepository implements IntegrationRunRepository
   }
 
   async finish(id: number, r: { status: RunStatus; counters: RunCounters; report: RunReportLine[]; error: string | null }): Promise<void> {
-    await this.ds.query('UPDATE integration_runs SET status = $2, counters = $3, report = $4, error = $5, finished_at = now() WHERE id = $1', [
+    await tenantQuery(this.ds, 'UPDATE integration_runs SET status = $2, counters = $3, report = $4, error = $5, finished_at = now() WHERE id = $1', [
       id,
       r.status,
       JSON.stringify(r.counters),
@@ -172,22 +173,22 @@ export class TypeOrmIntegrationRunRepository implements IntegrationRunRepository
   }
 
   async list(req: PageRequest): Promise<Page<IntegrationRun>> {
-    const rows = await this.ds.query(
+    const rows = await tenantQuery(this.ds, 
       `SELECT ${RUN_COLS}, '[]'::jsonb AS report FROM integration_runs r LEFT JOIN users u ON u.id = r.triggered_by_id
         ORDER BY r.started_at DESC LIMIT $1 OFFSET $2`,
       [req.perPage, offsetOf(req)],
     );
-    const [{ total }] = await this.ds.query('SELECT count(*)::int AS total FROM integration_runs');
+    const [{ total }] = await tenantQuery(this.ds, 'SELECT count(*)::int AS total FROM integration_runs');
     return buildPage(rows, total, req);
   }
 
   async get(id: number): Promise<IntegrationRun | null> {
-    const [row] = await this.ds.query(`SELECT ${RUN_COLS}, r.report FROM integration_runs r LEFT JOIN users u ON u.id = r.triggered_by_id WHERE r.id = $1`, [id]);
+    const [row] = await tenantQuery(this.ds, `SELECT ${RUN_COLS}, r.report FROM integration_runs r LEFT JOIN users u ON u.id = r.triggered_by_id WHERE r.id = $1`, [id]);
     return row ?? null;
   }
 
   async latest(): Promise<IntegrationRun | null> {
-    const [row] = await this.ds.query(
+    const [row] = await tenantQuery(this.ds, 
       `SELECT ${RUN_COLS}, '[]'::jsonb AS report FROM integration_runs r LEFT JOIN users u ON u.id = r.triggered_by_id ORDER BY r.started_at DESC LIMIT 1`,
     );
     return row ?? null;
@@ -223,7 +224,7 @@ export class TypeOrmExternalRefRepository extends BaseTypeOrmRepository implemen
       `INSERT INTO external_refs (entity, external_id, local_id, company_code, external_status, external_amount, external_open_amount, linked_by, status_changed_at)
        SELECT e, x, l, c, s, a::numeric, o::numeric, b, now()
          FROM unnest($1::text[], $2::text[], $3::int[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[]) AS t(e, x, l, c, s, a, o, b)
-       ON CONFLICT (entity, external_id) DO UPDATE SET
+       ON CONFLICT (tenant_id, entity, external_id) DO UPDATE SET
          external_status = EXCLUDED.external_status,
          external_amount = EXCLUDED.external_amount,
          external_open_amount = EXCLUDED.external_open_amount,
@@ -284,7 +285,7 @@ export class TypeOrmReviewRepository extends BaseTypeOrmRepository implements Re
         -- não reabre um caso igual por resolver; "não encontrada no ERP" só abre uma vez (ignorada fica ignorada)
         WHERE NOT EXISTS (SELECT 1 FROM integration_review_items x
                            WHERE x.kind = t.kind AND x.external_id = t.external_id AND (x.status = 'OPEN' OR x.kind = 'MISSING_IN_ERP'))
-       ON CONFLICT (kind, external_id) WHERE status = 'OPEN' DO NOTHING
+       ON CONFLICT (tenant_id, kind, external_id) WHERE status = 'OPEN' DO NOTHING
        RETURNING id`,
       [
         items.map((i) => i.runId),

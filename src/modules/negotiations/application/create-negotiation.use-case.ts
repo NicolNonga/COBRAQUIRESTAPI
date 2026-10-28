@@ -9,6 +9,8 @@ import { NegotiationInput, NegotiationPolicy } from '../domain/negotiation';
 import { NegotiationRepository } from '../domain/negotiation.repository';
 import { NEGOTIATION_SETTINGS, NegotiationSettings, requiresApproval } from '../domain/negotiation-lifecycle';
 import { ApprovalRequestNotifier } from './approval-request.notifier';
+import { luandaToday } from './negotiation-lifecycle.use-cases';
+import { ClientValidationService } from './client-validation.service';
 
 @Injectable()
 export class CreateNegotiationUseCase {
@@ -23,6 +25,7 @@ export class CreateNegotiationUseCase {
     private readonly audit: AuditTrail,
     private readonly approvalNotifier: ApprovalRequestNotifier,
     @Inject(NEGOTIATION_SETTINGS) private readonly settings: NegotiationSettings,
+    private readonly clientValidation: ClientValidationService,
   ) {}
 
   /**
@@ -36,7 +39,7 @@ export class CreateNegotiationUseCase {
    * e depois falha no passo 3 (e, em último caso, no índice único parcial).
    */
   async execute(input: NegotiationInput, userId: number) {
-    const today = this.clock.now().toISOString().slice(0, 10);
+    const today = luandaToday(this.clock); // dia de Luanda (em UTC, entre as 00:00 e as 01:00 a data de hoje parecia futura)
     this.policy.validate(input, today);
     const ids = [...input.processIds].sort((a, b) => a - b);
 
@@ -59,10 +62,13 @@ export class CreateNegotiationUseCase {
         throw new BusinessRuleError(`O valor da dívida indicado (${Money.of(input.debtAmount)}) difere do valor em dívida dos processos (${outstanding})`);
       }
 
-      // "Aprovação: apenas quando acima do limite" — abaixo do limite entra logo em vigor
+      // "Aprovação: apenas quando acima do limite". Nunca entra logo em vigor: depois (ou sem) aprovação, o cliente valida.
       const pending = requiresApproval(input.discountRate, this.settings);
-      const neg = await this.negotiations.create({ ...input, processIds: ids }, userId, { status: pending ? 'PENDING_APPROVAL' : 'ACTIVE' });
+      const neg = await this.negotiations.create({ ...input, processIds: ids }, userId, pending
+        ? { status: 'PENDING_APPROVAL' }
+        : { status: 'PENDING_CLIENT', clientValidationExpiresAt: this.clientValidation.expiryFromInput(input) });
       if (pending) await this.approvalNotifier.notify(neg.id, userId, input.discountRate);
+      const clientValidation = pending ? null : await this.clientValidation.start(neg.id, userId);
       await this.audit.record({
         action: 'NEGOTIATION_CREATED',
         entity: 'negotiation',
@@ -78,7 +84,7 @@ export class CreateNegotiationUseCase {
         },
       });
       this.logger.log({ negotiationId: neg.id, totalAmount: neg.totalAmount }, 'Negociação criada');
-      return neg;
+      return Object.assign(neg, { clientValidation });
     });
   }
 }

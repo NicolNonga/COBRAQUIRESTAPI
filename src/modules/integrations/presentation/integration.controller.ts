@@ -16,6 +16,7 @@ import {
 import { IntegrationQueriesUseCase, ResolveReviewUseCase } from '../application/integration-reviews.use-cases';
 import { RunSyncUseCase } from '../application/run-sync.use-case';
 import { ListReviewsQuery, ResolveReviewDto, SetCredentialsDto, StartRunDto, UpdateIntegrationDto } from './dto/integration.dto';
+import { NoTenantTransaction } from '@/infrastructure/database/tenant-transaction.interceptor';
 
 /** A ligação ao ERP (SAP) — uma só para toda a aplicação. */
 @ApiTags('Integração com o ERP')
@@ -56,6 +57,7 @@ export class IntegrationController {
     return { message: r.hasCredentials ? 'Credenciais gravadas.' : 'Credenciais apagadas.', data: r };
   }
 
+  @NoTenantTransaction() // chama o ERP: não segura uma transacção durante a chamada
   @Post('test')
   @HttpCode(200)
   @ApiOperation({ summary: 'Testar a ligação: empresas visíveis e facturas em aberto' })
@@ -82,6 +84,7 @@ export class IntegrationController {
     return { message: 'Integração pausada.', data: await this.getOne.execute() };
   }
 
+  @NoTenantTransaction() // a execução continua em segundo plano, com as suas próprias transacções
   @Post('runs')
   @HttpCode(202)
   @ApiOperation({ summary: 'Sincronizar agora (DELTA, FULL ou DRY_RUN = simulação). Responde logo; acompanhe em GET /integration/runs/:id' })

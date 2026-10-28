@@ -9,7 +9,7 @@ import { Criteria } from '@/shared/domain/criteria';
 import { buildPage, offsetOf, Page, PageRequest } from '@/shared/domain/pagination';
 import {
   Assignment,
-  GenerationResult,
+  GenerationBatchResult,
   NewTransfer,
   Process,
   ProcessCommandRepository,
@@ -28,6 +28,7 @@ import { processVisibleSql, scopeValue } from '@/infrastructure/database/visibil
 import { InvoiceOrmEntity } from '@/modules/invoices/infrastructure/invoice.orm-entity';
 
 const PROCESS_FIELDS = new CriteriaCompiler<ProcessField>({
+  id: { column: 'p.id', type: 'number' },
   debtorId: { column: 'p.debtor_id', type: 'number' },
   state: { column: 'processState.code', type: 'enum' },
   assignedUserId: { column: 'assignment.user_id', type: 'number' },
@@ -55,43 +56,77 @@ export class TypeOrmProcessRepository
   // =========================== Comandos ===========================
 
   /**
-   * Substitui o loop do original (≈4 queries POR factura, sem transacção) por UM statement:
-   *  1. selecciona facturas vencidas fora de processo (FOR UPDATE SKIP LOCKED);
-   *  2. cria 1 processo aberto por devedor (ON CONFLICT no índice parcial → idempotente);
-   *  3. liga as facturas ao processo aberto (ux_process_invoices_invoice → idempotente);
-   *  4. marca as facturas como em processo.
+   * Um lote da geração de processos, num único statement:
+   *  1. apanha até `batchSize` facturas vencidas fora de processo e sem pendência aberta, as mais antigas primeiro
+   *     (FOR UPDATE SKIP LOCKED: uma factura que outra transacção está a mexer fica para o lote seguinte);
+   *  2. devedor SEM acordo activo: cria 1 processo aberto (ON CONFLICT → idempotente), liga as facturas e marca-as;
+   *  3. devedor COM acordo activo no processo aberto: a factura não entra no processo nem no montante do acordo;
+   *     fica uma pendência de inclusão, à espera de o cliente aceitar (email informativo + aviso ao agente).
+   * Devolve também quantas facturas o lote apanhou: é isso que diz ao chamador se há mais.
    */
-  async generateFromOverdueInvoices(overdueStateId: number, openProcessStateId: number): Promise<GenerationResult> {
+  async generateFromOverdueInvoices(overdueStateId: number, openProcessStateId: number, batchSize: number): Promise<GenerationBatchResult> {
+    // não esperar indefinidamente por um lock (ex.: processo do mesmo devedor a ser criado noutra transacção):
+    // ao fim de 5 s falha com 55P03 e o lote é repetido (UnitOfWork com retries)
+    await this.manager.query(`SET LOCAL lock_timeout = '5s'`);
     const [r] = await this.manager.query(
-      `WITH candidates AS (
-         SELECT i.id, i.debtor_id FROM invoices i
-          WHERE NOT i.in_process AND i.invoice_state_id = $1
-            -- tolerância da régua master: a factura só entra em cobrança N dias depois do vencimento
-            AND i.due_date + COALESCE((SELECT grace_days FROM collection_policies WHERE id = 1), 0)
-                < (now() AT TIME ZONE 'Africa/Luanda')::date
-          FOR UPDATE SKIP LOCKED
+      `WITH params AS (
+         -- tolerância da régua master: a factura só entra em cobrança N dias depois do vencimento
+         SELECT (now() AT TIME ZONE 'Africa/Luanda')::date
+                - COALESCE((SELECT grace_days FROM collection_policies WHERE id = app_tenant_id()), 0) AS cutoff
+       ), candidates AS (
+         SELECT i.id, i.debtor_id
+           FROM invoices i
+          WHERE NOT i.in_process
+            AND i.invoice_state_id = $1
+            AND i.due_date < (SELECT cutoff FROM params)
+            -- uma factura já ligada (dados inconsistentes) nunca seria ligada outra vez: fora do lote, senão
+            -- ocupava sempre o início da fila e o lote nunca avançava
+            AND NOT EXISTS (SELECT 1 FROM process_invoices pi WHERE pi.invoice_id = i.id)
+            -- já está pendente de inclusão num acordo (ou o cliente recusou): espera pela decisão ou pelo fim do acordo
+            AND NOT EXISTS (SELECT 1 FROM invoice_inclusion_requests ir
+                             WHERE ir.invoice_id = i.id AND ir.status IN ('PENDING','ACCEPTED','DECLINED','NO_RESPONSE'))
+          ORDER BY i.due_date, i.id
+          LIMIT $3
+          FOR UPDATE OF i SKIP LOCKED
        ), debtors_c AS (SELECT DISTINCT debtor_id FROM candidates),
-       new_proc AS (
+       negotiated AS (
+         -- processo aberto do devedor com acordo activo (ACTIVE ou à espera de aprovação); no máximo um por devedor
+         SELECT p.debtor_id, p.id AS process_id, np.negotiation_id
+           FROM processes p
+           JOIN debtors_c USING (debtor_id)
+           JOIN negotiation_processes np ON np.process_id = p.id AND np.is_active
+          WHERE p.closed_at IS NULL
+       ), free AS (
+         SELECT c.id, c.debtor_id FROM candidates c WHERE NOT EXISTS (SELECT 1 FROM negotiated n WHERE n.debtor_id = c.debtor_id)
+       ), new_proc AS (
          INSERT INTO processes (debtor_id, process_state_id, start_date)
-         SELECT debtor_id, $2, now() FROM debtors_c
-         ON CONFLICT (debtor_id) WHERE closed_at IS NULL DO NOTHING
+         SELECT DISTINCT debtor_id, $2::int, now() FROM free
+         ON CONFLICT (tenant_id, debtor_id) WHERE closed_at IS NULL DO NOTHING
          RETURNING id, debtor_id
        ), target AS (
          SELECT id, debtor_id FROM new_proc
          UNION ALL
-         SELECT p.id, p.debtor_id FROM processes p JOIN debtors_c d USING (debtor_id) WHERE p.closed_at IS NULL
+         SELECT p.id, p.debtor_id FROM processes p WHERE p.closed_at IS NULL AND p.debtor_id IN (SELECT debtor_id FROM free)
        ), linked AS (
          INSERT INTO process_invoices (process_id, invoice_id)
-         SELECT t.id, c.id FROM candidates c JOIN target t USING (debtor_id)
-         ON CONFLICT (invoice_id) DO NOTHING
+         SELECT t.id, f.id FROM free f JOIN target t USING (debtor_id)
+         ON CONFLICT (tenant_id, invoice_id) DO NOTHING
          RETURNING invoice_id
        ), flagged AS (
          UPDATE invoices SET in_process = true, updated_at = now()
           WHERE id IN (SELECT invoice_id FROM linked) RETURNING id
+       ), pending AS (
+         INSERT INTO invoice_inclusion_requests (invoice_id, process_id, negotiation_id, debtor_id)
+         SELECT c.id, n.process_id, n.negotiation_id, c.debtor_id FROM candidates c JOIN negotiated n USING (debtor_id)
+         ON CONFLICT (tenant_id, invoice_id) WHERE status IN ('PENDING','ACCEPTED','DECLINED','NO_RESPONSE') DO NOTHING
+         RETURNING id
        )
-       SELECT (SELECT count(*) FROM new_proc)::int AS "processesCreated",
-              (SELECT count(*) FROM flagged)::int  AS "invoicesLinked"`,
-      [overdueStateId, openProcessStateId],
+       SELECT (SELECT count(*) FROM candidates)::int AS "candidates",
+              (SELECT count(*) FROM new_proc)::int   AS "processesCreated",
+              (SELECT count(*) FROM flagged)::int    AS "invoicesLinked",
+              (SELECT count(*) FROM pending)::int    AS "invoicesPending",
+              (SELECT COALESCE(array_agg(id ORDER BY id), '{}') FROM pending) AS "pendingRequestIds"`,
+      [overdueStateId, openProcessStateId, batchSize],
     );
     return r;
   }
@@ -105,7 +140,7 @@ export class TypeOrmProcessRepository
          JOIN user_wallets w ON w.debtor_id = p.debtor_id
          JOIN users u ON u.id = w.user_id AND u.is_active
         WHERE p.closed_at IS NULL
-       ON CONFLICT (process_id) DO NOTHING
+       ON CONFLICT (tenant_id, process_id) DO NOTHING
        RETURNING process_id AS "processId", user_id AS "userId"`,
     );
   }
@@ -135,7 +170,7 @@ export class TypeOrmProcessRepository
          FROM procs CROSS JOIN n
          JOIN agents ON agents.rn = procs.rn % n.c
         WHERE n.c > 0
-       ON CONFLICT (process_id) DO NOTHING
+       ON CONFLICT (tenant_id, process_id) DO NOTHING
        RETURNING process_id AS "processId", user_id AS "userId"`,
       [excludeRoleSlug],
     );
@@ -148,7 +183,7 @@ export class TypeOrmProcessRepository
   async assign(processId: number, userId: number): Promise<boolean> {
     const rows: unknown[] = await this.manager.query(
       `INSERT INTO process_assignments (process_id, user_id) VALUES ($1, $2)
-       ON CONFLICT (process_id) DO NOTHING RETURNING id`,
+       ON CONFLICT (tenant_id, process_id) DO NOTHING RETURNING id`,
       [processId, userId],
     );
     return rows.length > 0;

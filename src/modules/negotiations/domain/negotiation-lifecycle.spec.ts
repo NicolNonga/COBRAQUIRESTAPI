@@ -14,7 +14,12 @@ describe('requiresApproval (apenas acima do limite)', () => {
 
 describe('máquina de estados', () => {
   it('permite as transições válidas', () => {
-    expect(() => assertTransition('PENDING_APPROVAL', 'ACTIVE')).not.toThrow();
+    // aprovação interna → cliente valida → em vigor
+    expect(() => assertTransition('PENDING_APPROVAL', 'PENDING_CLIENT')).not.toThrow();
+    expect(() => assertTransition('PENDING_CLIENT', 'ACTIVE')).not.toThrow();
+    expect(() => assertTransition('PENDING_CLIENT', 'REJECTED_BY_CLIENT')).not.toThrow();
+    expect(() => assertTransition('PENDING_CLIENT', 'EXPIRED')).not.toThrow();
+    expect(() => assertTransition('PENDING_CLIENT', 'CANCELLED')).not.toThrow();
     expect(() => assertTransition('ACTIVE', 'BROKEN')).not.toThrow();
     expect(() => assertTransition('BROKEN', 'RENEGOTIATED')).not.toThrow();
     expect(() => assertTransition('ACTIVE', 'RENEGOTIATED')).not.toThrow();
@@ -24,6 +29,11 @@ describe('máquina de estados', () => {
     expect(() => assertTransition('PENDING_APPROVAL', 'RENEGOTIATED')).toThrow();
     expect(() => assertTransition('CANCELLED', 'ACTIVE')).toThrow();
     expect(() => assertTransition('BROKEN', 'ACTIVE')).toThrow();
+    // nunca entra em vigor sem o cliente
+    expect(() => assertTransition('PENDING_APPROVAL', 'ACTIVE')).toThrow();
+    expect(() => assertTransition('REJECTED_BY_CLIENT', 'ACTIVE')).toThrow();
+    expect(() => assertTransition('EXPIRED', 'PENDING_CLIENT')).toThrow();
+    expect(() => assertTransition('PENDING_CLIENT', 'BROKEN')).toThrow();
   });
 });
 

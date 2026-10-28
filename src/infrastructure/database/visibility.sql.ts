@@ -35,7 +35,10 @@ export const invoiceVisibleSql = (invoiceId: string, createdById: string, scope:
   scope.kind === 'ALL'
     ? 'TRUE'
     : `(${userInScopeSql(createdById, scope, ph)}
-        OR EXISTS (SELECT 1 FROM process_invoices vpi WHERE vpi.invoice_id = ${invoiceId} AND ${processVisibleSql('vpi.process_id', scope, ph)}))`;
+        OR EXISTS (SELECT 1 FROM process_invoices vpi WHERE vpi.invoice_id = ${invoiceId} AND ${processVisibleSql('vpi.process_id', scope, ph)})
+        -- facturas dos devedores da carteira (ainda por vencer, ou vencidas sem processo)
+        OR EXISTS (SELECT 1 FROM invoices vwi JOIN user_wallets vw ON vw.debtor_id = vwi.debtor_id
+                    WHERE vwi.id = ${invoiceId} AND ${userInScopeSql('vw.user_id', scope, ph)}))`;
 
 export const negotiationVisibleSql = (negotiationId: string, createdById: string, scope: VisibilityScope, ph: string): string =>
   scope.kind === 'ALL'

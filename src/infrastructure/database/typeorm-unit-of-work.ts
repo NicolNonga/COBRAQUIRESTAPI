@@ -2,9 +2,9 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, QueryFailedError } from 'typeorm';
 import { TxOptions, UnitOfWork } from '@/shared/application/unit-of-work.port';
-import { txStorage } from './transaction-context';
+import { bindTenant, txStorage } from './transaction-context';
 
-const RETRYABLE_PG_CODES = new Set(['40001', '40P01']); // serialization_failure, deadlock_detected
+const RETRYABLE_PG_CODES = new Set(['40001', '40P01', '55P03']); // serialization_failure, deadlock_detected, lock_not_available (lock_timeout)
 
 @Injectable()
 export class TypeOrmUnitOfWork extends UnitOfWork {
@@ -24,9 +24,10 @@ export class TypeOrmUnitOfWork extends UnitOfWork {
     for (let attempt = 1; ; attempt++) {
       const effects: Array<() => void | Promise<void>> = [];
       try {
-        const result = await this.dataSource.transaction(isolation, (manager) =>
-          txStorage.run({ manager, afterCommit: effects }, work),
-        );
+        const result = await this.dataSource.transaction(isolation, async (manager) => {
+          await bindTenant(manager); // a empresa do contexto vale para toda a transacção (RLS)
+          return txStorage.run({ manager, afterCommit: effects }, work);
+        });
         await this.flush(effects);
         return result;
       } catch (err) {

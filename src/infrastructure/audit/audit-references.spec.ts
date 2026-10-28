@@ -10,6 +10,8 @@ describe('resolveAuditReferences', () => {
       return [];
     }),
   } as unknown as DataSource;
+  // as consultas correm numa transacção com a empresa definida (tenantQuery): a simulação devolve o mesmo gestor
+  (ds as unknown as { transaction: unknown }).transaction = async (fn: (m: unknown) => unknown) => fn(ds);
 
   it('troca ids por nomes no topo do payload, em before/after e na entidade', async () => {
     const [r] = await resolveAuditReferences(ds, [

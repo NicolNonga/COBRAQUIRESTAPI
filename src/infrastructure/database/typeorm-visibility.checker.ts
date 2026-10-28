@@ -3,6 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { VisibilityChecker, VisibleResource } from '@/shared/application/visibility.port';
 import { VisibilityScope } from '@/shared/domain/criteria';
+import { tenantQuery } from './transaction-context';
 import { invoiceVisibleSql, negotiationVisibleSql, processVisibleSql, scopeValue, userInScopeSql } from './visibility.sql';
 
 const SQL: Record<VisibleResource, (scope: VisibilityScope) => string> = {
@@ -21,7 +22,7 @@ export class TypeOrmVisibilityChecker extends VisibilityChecker {
   async allVisible(resource: VisibleResource, scope: VisibilityScope, ids: number[]): Promise<boolean> {
     const unique = [...new Set(ids)];
     if (scope.kind === 'ALL' || !unique.length) return true;
-    const [r]: Array<{ n: number }> = await this.ds.query(
+    const [r]: Array<{ n: number }> = await tenantQuery(this.ds,
       `SELECT count(*)::int AS n FROM unnest($2::int[]) AS t(id) WHERE ${SQL[resource](scope)}`,
       [scopeValue(scope), unique],
     );

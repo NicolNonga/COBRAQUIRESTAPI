@@ -43,6 +43,11 @@ export class ForbiddenError extends DomainError {
   readonly code = 'FORBIDDEN';
 }
 
+/** Empresa sem acesso (suspensa, expirada, desactivada…) → 403, com a razão para o utilizador */
+export class TenantBlockedError extends DomainError {
+  readonly code = 'TENANT_BLOCKED';
+}
+
 /** Configuração em falta (ex.: estado de factura não semeado) → 500 */
 export class MisconfigurationError extends DomainError {
   readonly code = 'MISCONFIGURATION';

@@ -7,6 +7,7 @@ import {
   ConflictError,
   DomainError,
   ForbiddenError,
+  TenantBlockedError,
   MisconfigurationError,
   NotFoundError,
   UnauthorizedError,
@@ -21,6 +22,7 @@ const STATUS_BY_ERROR = new Map<Function, number>([
   [ValidationError, HttpStatus.BAD_REQUEST],
   [UnauthorizedError, HttpStatus.UNAUTHORIZED],
   [ForbiddenError, HttpStatus.FORBIDDEN],
+  [TenantBlockedError, HttpStatus.FORBIDDEN],
   [MisconfigurationError, HttpStatus.INTERNAL_SERVER_ERROR],
 ]);
 

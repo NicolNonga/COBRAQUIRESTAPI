@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { BaseTypeOrmRepository } from '@/infrastructure/database/base.repository';
@@ -42,6 +42,7 @@ export class TypeOrmUserRepository extends BaseTypeOrmRepository implements User
 
   async create(data: NewUser): Promise<User> {
     try {
+      Logger.warn(data.passwordHash)
       return await this.users.save(this.users.create(data));
     } catch (e) {
       if (isUniqueViolation(e, 'ux_users_email')) throw new ConflictError('Já existe um utilizador com este email');
@@ -187,7 +188,7 @@ export class TypeOrmUserRepository extends BaseTypeOrmRepository implements User
     // upsert: um agente pertence a um único gestor (ux_wallet_agents_agent)
     await this.manager.query(
       `INSERT INTO wallet_agents (agent_id, manager_id) VALUES ($1, $2)
-       ON CONFLICT (agent_id) DO UPDATE SET manager_id = EXCLUDED.manager_id`,
+       ON CONFLICT (tenant_id, agent_id) DO UPDATE SET manager_id = EXCLUDED.manager_id`,
       [agentId, managerId],
     );
   }
@@ -200,7 +201,7 @@ export class TypeOrmUserRepository extends BaseTypeOrmRepository implements User
       .leftJoinAndSelect('u.category', 'category')
       .leftJoinAndSelect('u.organization', 'organization')
       .where('u.is_active = true')
-      .orderBy('u.full_name', 'ASC')
+      .orderBy('u.fullName', 'ASC')
       .skip(offsetOf(req))
       .take(req.perPage);
     const [rows, total] = await qb.getManyAndCount();

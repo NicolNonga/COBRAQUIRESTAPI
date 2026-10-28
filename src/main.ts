@@ -1,13 +1,11 @@
 import 'reflect-metadata';
-import { ClassSerializerInterceptor, ValidationPipe, VersioningType } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { NestFactory, Reflector } from '@nestjs/core';
+import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import helmet from 'helmet';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
-import { allowedOrigins, csrfOriginGuard } from './modules/auth/presentation/session-cookie';
+import { configureApp } from './app.setup';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: true });
@@ -15,24 +13,7 @@ async function bootstrap(): Promise<void> {
   const logger = app.get(Logger);
   app.useLogger(logger);
 
-  app.set('trust proxy', 1); // IP real atrás de load balancer (logs/auditoria/throttling)
-  app.use(helmet());
-  const origins = cfg.get<string>('CORS_ORIGINS', '*');
-  if (cfg.get('NODE_ENV') === 'production' && origins === '*') throw new Error('CORS_ORIGINS não pode ser "*" em produção');
-  app.use(csrfOriginGuard(allowedOrigins(cfg)));
-  app.enableCors({ origin: origins === '*' ? true : origins.split(',').map((o) => o.trim()), credentials: true, exposedHeaders: ['x-request-id', 'Idempotent-Replayed', 'Content-Disposition'] });
-  app.setGlobalPrefix('api', { exclude: ['health'] });
-  app.enableVersioning({ type: VersioningType.HEADER, header: 'x-api-version' });
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true, // remove campos não declarados nos DTOs (mass assignment)
-      forbidNonWhitelisted: cfg.get<boolean>('REJECT_UNKNOWN_FIELDS', false),
-      transform: true,
-      transformOptions: { enableImplicitConversion: false },
-    }),
-  );
-  app.useGlobalInterceptors(new ClassSerializerInterceptor(app.get(Reflector)));
-  app.enableShutdownHooks(); // fecha pool de BD e termina jobs com graça (SIGTERM)
+  configureApp(app, cfg);
 
   // a documentação lista toda a superfície da API: só se ligada de propósito em produção
   if (cfg.get<boolean>('SWAGGER_ENABLED', false)) {

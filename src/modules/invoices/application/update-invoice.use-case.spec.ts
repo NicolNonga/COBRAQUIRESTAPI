@@ -12,7 +12,7 @@ const base: EditableInvoice = {
 };
 const input = { refencence_number: 'FT 1', amount: '10000.00', issue_date: '2026-09-01', time_limit: 30, debtor_id: 1, currency_id: 1 };
 
-function setup(cur: Partial<EditableInvoice> = {}, proc: { processId: number; activeNegotiationId: number | null } | null = null) {
+function setup(cur: Partial<EditableInvoice> = {}, proc: { processId: number; activeNegotiationId: number | null } | null = null, now = '2026-10-06T10:00:00Z') {
   const repo = {
     findForUpdate: jest.fn().mockResolvedValue({ ...base, ...cur }),
     update: jest.fn(),
@@ -20,7 +20,7 @@ function setup(cur: Partial<EditableInvoice> = {}, proc: { processId: number; ac
     detachFromProcess: jest.fn(),
   } as unknown as InvoiceRepository;
   const states = { invoiceStateId: jest.fn(async (c: string) => (c === InvoiceStateCode.IN_PROGRESS ? 2 : 7)) } as unknown as StateCatalog;
-  const clock = { now: () => new Date('2026-10-06T10:00:00Z') } as Clock;
+  const clock = { now: () => new Date(now) } as Clock;
   const uow = { run: (fn: () => unknown) => fn() } as unknown as UnitOfWork;
   const audit = { snapshot: jest.fn().mockResolvedValue({}), record: jest.fn() } as unknown as AuditTrail;
   return { uc: new UpdateInvoiceUseCase(repo, states, clock, uow, audit), repo, audit };
@@ -49,5 +49,12 @@ describe('UpdateInvoiceUseCase', () => {
   it('bloqueia facturas pagas', async () => {
     const { uc } = setup({ stateCode: InvoiceStateCode.PAID });
     await expect(uc.execute(1, input)).rejects.toThrow(BusinessRuleError);
+  });
+
+  it('"hoje" é o dia de Luanda: às 00:30 de Luanda (23:30 UTC) um vencimento de ontem já fica vencida', async () => {
+    // vencimento 06/10; relógio 06/10 23:30 UTC = 07/10 00:30 em Luanda
+    const { uc, repo } = setup({ stateCode: InvoiceStateCode.IN_PROGRESS }, null, '2026-10-06T23:30:00Z');
+    await uc.execute(1, { ...input, issue_date: '2026-09-06', time_limit: 30 });
+    expect((repo.update as jest.Mock).mock.calls[0][1]).toMatchObject({ dueDate: '2026-10-06', invoiceStateId: 7 });
   });
 });

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { tenantQuery } from '@/infrastructure/database/transaction-context';
 
 const TODAY = `(now() AT TIME ZONE 'Africa/Luanda')::date`;
 const BASE = (p: string) => `(SELECT id FROM currencies WHERE code = ${p})`;
@@ -49,7 +50,7 @@ export class SqlReportQueries {
   constructor(@InjectDataSource() private readonly ds: DataSource) {}
 
   receivableAt(currency: string, days: string[], orgId: number | null): Promise<ReceivableAt[]> {
-    return this.ds.query(
+    return tenantQuery(this.ds, 
       `WITH d AS (SELECT unnest($2::date[]) AS day),
        inv AS (
          SELECT i.amount, i.issue_date, i.due_date, s.code
@@ -77,7 +78,7 @@ export class SqlReportQueries {
   }
 
   async periodFacts(currency: string, from: string, to: string, orgId: number | null): Promise<PeriodFacts> {
-    const [r] = await this.ds.query(
+    const [r] = await tenantQuery(this.ds, 
       `SELECT
          (SELECT COALESCE(sum(i.amount), 0) FROM invoices i JOIN invoice_states s ON s.id = i.invoice_state_id JOIN debtors dd ON dd.id = i.debtor_id
            WHERE i.currency_id = ${BASE('$1')} AND s.code <> 'CANCELLED' AND i.issue_date BETWEEN $2 AND $3 AND ($4::int IS NULL OR dd.organization_id = $4))::numeric(18,2)::text AS sales,
@@ -96,7 +97,7 @@ export class SqlReportQueries {
 
   /** facturas com valor em aberto hoje (base do aging e da previsão) */
   openInvoices(currency: string, f: { organizationId?: number | null; agentId?: number | null }): Promise<OpenInvoiceRow[]> {
-    return this.ds.query(
+    return tenantQuery(this.ds, 
       `WITH latest AS (
          SELECT DISTINCT ON (np.process_id) np.process_id, n.id AS negotiation_id
            FROM negotiation_processes np JOIN negotiations n ON n.id = np.negotiation_id
@@ -140,7 +141,7 @@ export class SqlReportQueries {
 
   /** prestações por pagar de acordos em vigor (+ acordos à vista, com vencimento = fim do acordo) até `until` */
   openInstallments(until: string, f: { organizationId?: number | null; agentId?: number | null }): Promise<InstallmentRow[]> {
-    return this.ds.query(
+    return tenantQuery(this.ds, 
       `WITH n AS (
          SELECT n.*, x.debtor_id, x.agent_id
            FROM negotiations n
@@ -176,7 +177,7 @@ export class SqlReportQueries {
   }
 
   async pendingPayments(orgId: number | null): Promise<{ amount: string; count: number }> {
-    const [r] = await this.ds.query(
+    const [r] = await tenantQuery(this.ds, 
       `SELECT COALESCE(sum(amount_base), 0)::numeric(18,2)::text AS amount, count(*)::int AS count
          FROM payments WHERE status = 'PENDING' AND ($1::int IS NULL OR organization_id = $1)`,
       [orgId],
@@ -186,7 +187,7 @@ export class SqlReportQueries {
 
   /** taxas históricas (últimos 180 dias) usadas para ponderar a previsão */
   async historicalRates(currency: string, orgId: number | null): Promise<{ installmentRate: string | null; invoiceRate: string | null }> {
-    const [r] = await this.ds.query(
+    const [r] = await tenantQuery(this.ds, 
       `SELECT
          (SELECT CASE WHEN sum(ni.amount) > 0 THEN sum(LEAST(ni.amount, COALESCE(a.paid, 0))) / sum(ni.amount) END
             FROM negotiation_installments ni
@@ -206,7 +207,7 @@ export class SqlReportQueries {
   }
 
   contacts(f: { from: string; to: string; organizationId?: number | null; agentId?: number | null; status?: string | null; contactTypeId?: number | null }, limit: number): Promise<ContactRow[]> {
-    return this.ds.query(
+    return tenantQuery(this.ds, 
       `SELECT c.id, c.contacted_at AS "contactedAt", c.user_id AS "agentId", u.full_name AS "agentName", d.name AS "debtorName",
               o.name AS "organizationName", c.process_id AS "processId", ct.name AS type, c.status, c.duration_seconds AS "durationSeconds", c.notes
          FROM contacts c
@@ -236,7 +237,7 @@ export class SqlReportQueries {
       JOIN organizations o ON o.id = d.organization_id`;
     const inPeriod = (col: string) => `${col} >= ($1::date::timestamp AT TIME ZONE 'Africa/Luanda') AND ${col} < (($2::date + 1)::timestamp AT TIME ZONE 'Africa/Luanda')`;
     const filters = `($3::int IS NULL OR d.organization_id = $3) AND ($4::int IS NULL OR x.agent_id = $4)`;
-    const rows: BrokenRow[] = await this.ds.query(
+    const rows: BrokenRow[] = await tenantQuery(this.ds, 
       `SELECT n.id, d.name AS "debtorName", o.name AS "organizationName", ag.full_name AS "agentName", cb.full_name AS "createdByName",
               n.started_at AS "startedAt", n.broken_at AS "brokenAt", n.final_amount::text AS agreed,
               COALESCE(a.paid, 0)::numeric(18,2)::text AS paid, GREATEST(n.final_amount - COALESCE(a.paid, 0), 0)::numeric(18,2)::text AS missing,
@@ -254,7 +255,7 @@ export class SqlReportQueries {
         ORDER BY n.broken_at DESC`,
       params,
     );
-    const [c] = await this.ds.query(
+    const [c] = await tenantQuery(this.ds, 
       `SELECT count(*)::int AS completed FROM negotiations n ${scope}
         WHERE n.status = 'COMPLETED' AND n.completed_at IS NOT NULL AND ${inPeriod('n.completed_at')} AND ${filters}`,
       params,
@@ -263,7 +264,7 @@ export class SqlReportQueries {
   }
 
   disputes(f: { from: string; to: string; organizationId?: number | null; status?: string | null; includeOpenBefore?: boolean }): Promise<DisputeRow[]> {
-    return this.ds.query(
+    return tenantQuery(this.ds, 
       `SELECT x.id, i.id AS "invoiceId", i.reference_number AS reference, d.name AS "debtorName", o.name AS "organizationName", ag.full_name AS "agentName",
               x.original_amount::text AS "originalAmount", x.adjusted_amount::text AS "adjustedAmount", x.reason, x.status, x.outcome,
               x.opened_at AS "openedAt", ob.full_name AS "openedByName", x.resolved_at AS "resolvedAt", rb.full_name AS "resolvedByName",
@@ -288,12 +289,12 @@ export class SqlReportQueries {
   }
 
   async currencySymbol(code: string): Promise<string> {
-    const [r] = await this.ds.query('SELECT symbol FROM currencies WHERE code = $1', [code]);
+    const [r] = await tenantQuery(this.ds, 'SELECT symbol FROM currencies WHERE code = $1', [code]);
     return r?.symbol ?? code;
   }
 
   async names(ids: { organizationId?: number | null; agentId?: number | null; contactTypeId?: number | null }) {
-    const [r] = await this.ds.query(
+    const [r] = await tenantQuery(this.ds, 
       `SELECT (SELECT name FROM organizations WHERE id = $1) AS org, (SELECT coalesce(full_name, email) FROM users WHERE id = $2) AS agent,
               (SELECT name FROM contact_types WHERE id = $3) AS "contactType"`,
       [ids.organizationId ?? null, ids.agentId ?? null, ids.contactTypeId ?? null],

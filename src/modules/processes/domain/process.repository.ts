@@ -10,9 +10,29 @@ import {
 
 export type Process = ProcessOrmEntity;
 
+/** Resultado de UM lote (uma transacção). */
+export interface GenerationBatchResult {
+  /** facturas que o lote apanhou (≤ tamanho do lote); se for menor que o lote, era o último */
+  candidates: number;
+  processesCreated: number;
+  invoicesLinked: number;
+  /** facturas de devedores com acordo activo: ficaram pendentes de inclusão (fora do processo e do acordo) */
+  invoicesPending: number;
+  pendingRequestIds: number[];
+}
+
+/** Resultado de uma execução completa (vários lotes). */
 export interface GenerationResult {
   processesCreated: number;
   invoicesLinked: number;
+  invoicesPending: number;
+  /** pendências fechadas porque o acordo terminou (ou a factura foi paga): voltam ao fluxo normal */
+  pendingReleased: number;
+  batches: number;
+  /** true quando parou antes do fim (tempo esgotado ou lotes sem progresso): o resto fica para a próxima execução */
+  hasMore: boolean;
+  stoppedBy: 'DONE' | 'TIME_LIMIT' | 'NO_PROGRESS';
+  durationMs: number;
 }
 
 export interface Assignment {
@@ -33,7 +53,8 @@ export interface NewTransfer {
 
 /** Comandos sobre processos — todos set-based (sem loops de queries). */
 export abstract class ProcessCommandRepository {
-  abstract generateFromOverdueInvoices(overdueStateId: number, openProcessStateId: number): Promise<GenerationResult>;
+  /** Um lote: no máximo `batchSize` facturas vencidas, as mais antigas primeiro. Corre na transacção do chamador. */
+  abstract generateFromOverdueInvoices(overdueStateId: number, openProcessStateId: number, batchSize: number): Promise<GenerationBatchResult>;
   abstract assignFromWallets(): Promise<Assignment[]>;
   abstract autoAssignRoundRobin(excludeRoleSlug: string): Promise<Assignment[]>;
   abstract findOpen(processId: number): Promise<Process | null>;
@@ -99,7 +120,7 @@ export type ProcessListItem = Process & {
   inNegotiation: boolean;
 };
 
-export type ProcessField = 'debtorId' | 'state' | 'assignedUserId' | 'closedAt' | 'createdAt' | 'startDate' | 'debtorName' | 'debtorNif' | 'lastContactAt' | 'lastContactStatus' | 'contactsCount';
+export type ProcessField = 'id' | 'debtorId' | 'state' | 'assignedUserId' | 'closedAt' | 'createdAt' | 'startDate' | 'debtorName' | 'debtorNif' | 'lastContactAt' | 'lastContactStatus' | 'contactsCount';
 export const PROCESS_SORTABLE = ['createdAt', 'startDate', 'debtorName', 'lastContactAt', 'contactsCount'] as const;
 
 export abstract class ProcessQueries {

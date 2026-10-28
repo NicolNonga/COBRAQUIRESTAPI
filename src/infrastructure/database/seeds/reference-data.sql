@@ -14,16 +14,16 @@ ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO debtor_types (name, description, is_company) VALUES
   ('Empresa', 'Pessoa colectiva', true), ('Pessoa Física', 'Pessoa singular', false)
-ON CONFLICT ((lower(name))) DO NOTHING;
+ON CONFLICT (tenant_id, (lower(name))) DO NOTHING;
 
 INSERT INTO categories (name) VALUES ('Júnior'), ('Pleno'), ('Sénior')
-ON CONFLICT ((lower(name))) DO NOTHING;
+ON CONFLICT (tenant_id, (lower(name))) DO NOTHING;
 
 INSERT INTO contact_types (name) VALUES ('Chamada telefónica'), ('E-mail'), ('SMS'), ('Visita presencial')
-ON CONFLICT ((lower(name))) DO NOTHING;
+ON CONFLICT (tenant_id, (lower(name))) DO NOTHING;
 
 INSERT INTO roles (slug, name, description, is_manager) VALUES
   ('super-admin', 'super-admin', 'Administrador do sistema', false),
   ('gestor_role', 'Gestor', 'Gestor de carteira', true),
   ('agente_role', 'Agente', 'Agente de cobrança', false)
-ON CONFLICT (slug) DO NOTHING;
+ON CONFLICT (tenant_id, slug) DO NOTHING;

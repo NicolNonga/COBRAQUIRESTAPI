@@ -9,6 +9,7 @@ import { ErpProvider } from '../domain/canonical';
 import { ErpConnectorFactory } from '../domain/erp-connector.port';
 import { CompanyCreditor, IntegrationRunRepository, IntegrationSettingsRepository, ReviewRepository } from '../domain/integration.repository';
 import { CredentialVault } from '../infrastructure/credential-vault';
+import { tenantQuery } from '@/infrastructure/database/transaction-context';
 
 /** fornecedores que exigem credenciais antes de activar */
 const NEEDS_CREDENTIALS: ReadonlySet<ErpProvider> = new Set(['SAP_S4', 'SAP_B1']);
@@ -72,7 +73,7 @@ export class UpdateIntegrationUseCase {
         if (codes.some((c) => !c)) throw new ValidationError('Indique o código de cada empresa do ERP');
         if (new Set(codes).size !== codes.length) throw new ValidationError('Empresa do ERP repetida');
         const ids = [...new Set(input.companies.map((c) => c.organizationId))];
-        const found: Array<{ id: number }> = await this.ds.query('SELECT id FROM organizations WHERE id = ANY($1)', [ids]);
+        const found: Array<{ id: number }> = await tenantQuery(this.ds, 'SELECT id FROM organizations WHERE id = ANY($1)', [ids]);
         const missing = ids.filter((id) => !found.some((f) => f.id === id));
         if (missing.length) throw new ValidationError('Credor não encontrado', { organizationIds: missing });
         await this.settings.replaceCompanies(input.companies.map((c) => ({ companyCode: c.companyCode.trim(), organizationId: c.organizationId })));
@@ -122,10 +123,12 @@ export class TestIntegrationUseCase {
     private readonly settings: IntegrationSettingsRepository,
     private readonly factory: ErpConnectorFactory,
     private readonly vault: CredentialVault,
+    private readonly uow: UnitOfWork,
   ) {}
 
   async execute() {
-    const s = await this.settings.get();
+    // a chamada ao ERP fica fora de qualquer transacção; só a leitura da configuração corre numa (com a empresa)
+    const s = await this.uow.run(() => this.settings.get());
     const connector = this.factory.create(s.provider, s.config, s.credentialsEnc ? this.vault.decrypt(s.credentialsEnc) : null);
     const started = Date.now();
     let timer: NodeJS.Timeout | undefined;

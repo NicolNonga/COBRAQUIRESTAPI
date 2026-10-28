@@ -1,6 +1,6 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { MulterModule } from '@nestjs/platform-express';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { memoryStorage } from 'multer';
@@ -34,6 +34,9 @@ import { ReportsModule } from './modules/reports/reports.module';
 import { SchedulerModule } from './modules/scheduler/scheduler.module';
 import { UsersModule } from './modules/users/users.module';
 import { WalletsModule } from './modules/wallets/wallets.module';
+import { PlatformModule } from './modules/platform/platform.module';
+import { TenantTransactionInterceptor } from './infrastructure/database/tenant-transaction.interceptor';
+import { TenancyStartupCheck } from './infrastructure/database/tenancy-startup.check';
 
 @Module({
   imports: [
@@ -72,11 +75,15 @@ import { WalletsModule } from './modules/wallets/wallets.module';
     ImportsModule,
     IntegrationsModule,
     SchedulerModule,
+    PlatformModule, // área da equipa Cobraqui (/api/platform/*)
   ],
   controllers: [HealthController],
   providers: [
     { provide: APP_FILTER, useClass: GlobalExceptionFilter },
     { provide: APP_GUARD, useClass: ThrottlerGuard },
+    // cada pedido autenticado corre numa transacção com a empresa definida (RLS)
+    { provide: APP_INTERCEPTOR, useClass: TenantTransactionInterceptor },
+    TenancyStartupCheck,
   ],
 })
 export class AppModule implements NestModule {

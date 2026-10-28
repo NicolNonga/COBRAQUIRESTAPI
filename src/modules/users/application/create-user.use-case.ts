@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { RoleRepository } from '@/modules/access-control/domain/access-control.repository';
 import { NotificationPublisher } from '@/modules/notifications/domain/notification-publisher.port';
 import { AuditTrail } from '@/shared/application/audit-trail.port';
@@ -8,6 +9,9 @@ import { UnitOfWork } from '@/shared/application/unit-of-work.port';
 import { BusinessRuleError, NotFoundError } from '@/shared/domain/errors';
 import { generatePassword } from '../domain/password-generator';
 import { TeamRepository, UserRepository } from '../domain/user.repository';
+
+/** Só fora de produção: mostrar a senha temporária a quem cria/redefine (em produção segue apenas por email). */
+export const revealTemporaryPassword = (cfg: Pick<ConfigService, 'get'>): boolean => cfg.get('NODE_ENV') !== 'production';
 
 export interface CreateUserInput {
   fullName?: string | null;
@@ -30,9 +34,10 @@ export class CreateUserUseCase {
     private readonly notifications: NotificationPublisher,
     private readonly uow: UnitOfWork,
     private readonly audit: AuditTrail,
+    private readonly cfg: ConfigService,
   ) {}
 
-  async execute(input: CreateUserInput): Promise<{ id: number }> {
+  async execute(input: CreateUserInput): Promise<{ id: number; temporaryPassword?: string }> {
     const plainPassword = generatePassword();
     const passwordHash = await this.hasher.hash(plainPassword); // CPU fora da transacção
 
@@ -79,7 +84,8 @@ export class CreateUserUseCase {
           text: `Bem-vindo(a). A sua palavra-passe temporária é: ${plainPassword}\nSerá pedida a sua alteração no primeiro acesso.`,
         },
       });
-      return { id: user.id };
+      // fora de produção a senha temporária volta também na resposta (testes sem servidor de email); nunca vai para o log
+      return { id: user.id, temporaryPassword: revealTemporaryPassword(this.cfg) ? plainPassword : undefined };
     });
   }
 }

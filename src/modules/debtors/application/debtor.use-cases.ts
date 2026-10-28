@@ -150,7 +150,9 @@ export class DebtorQueriesUseCase {
     return this.q.dashboard();
   }
   /** dívida de um devedor (cartão "Dívida total" no detalhe) */
-  debtSummary(debtorId: number) {
-    return this.q.debtSummary(debtorId);
+  async debtSummary(debtorId: number) {
+    const r = await this.q.debtSummary(debtorId);
+    if (!r) throw new NotFoundError('Devedor não encontrado'); // inexistente ou de outra empresa (RLS)
+    return r;
   }
 }

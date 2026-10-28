@@ -1,6 +1,7 @@
 import { StreamableFile } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AuthenticatedUser } from '@/shared/application/authenticated-user';
+import { tenantQuery } from '@/infrastructure/database/transaction-context';
 
 /** Resposta de download de um PDF gerado no servidor. */
 export const pdfResponse = (pdf: Buffer, name: string): StreamableFile => {
@@ -10,7 +11,7 @@ export const pdfResponse = (pdf: Buffer, name: string): StreamableFile => {
 
 /** Quem gerou o documento (nome, ou email se não tiver nome). */
 export const exportUserName = async (ds: DataSource, me: AuthenticatedUser): Promise<string> => {
-  const [u] = await ds.query('SELECT coalesce(full_name, email) AS name FROM users WHERE id = $1', [me.id]);
+  const [u] = await tenantQuery(ds, 'SELECT coalesce(full_name, email) AS name FROM users WHERE id = $1', [me.id]);
   return u?.name ?? me.email;
 };
 
@@ -19,7 +20,7 @@ const TABLES = { organizations: 'organizations', debtors: 'debtors', users: 'use
 export const entityName = async (ds: DataSource, kind: keyof typeof TABLES, id: number | undefined): Promise<string | null> => {
   if (!id) return null;
   const col = kind === 'users' ? 'coalesce(full_name, email)' : 'name';
-  const [r] = await ds.query(`SELECT ${col} AS name FROM ${TABLES[kind]} WHERE id = $1`, [id]);
+  const [r] = await tenantQuery(ds, `SELECT ${col} AS name FROM ${TABLES[kind]} WHERE id = $1`, [id]);
   return r?.name ?? `#${id}`;
 };
 

@@ -6,6 +6,7 @@ import { UnitOfWork } from '@/shared/application/unit-of-work.port';
 import { auditDiff } from '@/shared/application/audit-diff';
 import { NotFoundError } from '@/shared/domain/errors';
 import { COST_CATEGORY_LABEL, CostCategory } from '../domain/kpi-formulas';
+import { tenantQuery } from '@/infrastructure/database/transaction-context';
 
 export interface CostInput {
   costDate: string;
@@ -38,12 +39,12 @@ export class CollectionCostsService {
     if (q.organizationId) where.push(`c.organization_id = ${p(q.organizationId)}`);
     if (q.search) where.push(`c.description ILIKE ${p(`%${q.search.trim()}%`)}`);
     const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
-    const rows = await this.ds.query(
+    const rows = await tenantQuery(this.ds, 
       `${SELECT.replace('FROM collection_costs c', ', count(*) OVER () AS "_total", sum(c.amount) OVER ()::numeric(18,2)::text AS "_sum" FROM collection_costs c')}
        ${w} ORDER BY c.cost_date DESC, c.id DESC LIMIT ${p(q.perPage)} OFFSET ${p((q.page - 1) * q.perPage)}`,
       params,
     );
-    const byCategory: Array<{ category: string; amount: string }> = await this.ds.query(
+    const byCategory: Array<{ category: string; amount: string }> = await tenantQuery(this.ds, 
       `SELECT c.category, sum(c.amount)::numeric(18,2)::text AS amount FROM collection_costs c ${w} GROUP BY c.category ORDER BY sum(c.amount) DESC`,
       params.slice(0, params.length - 2),
     );
@@ -59,14 +60,14 @@ export class CollectionCostsService {
   }
 
   private async get(id: number) {
-    const [r] = await this.ds.query(`${SELECT} WHERE c.id = $1`, [id]);
+    const [r] = await tenantQuery(this.ds, `${SELECT} WHERE c.id = $1`, [id]);
     if (!r) throw new NotFoundError('Custo não encontrado');
     return r as Record<string, unknown>;
   }
 
   async create(input: CostInput, userId: number) {
     const id = await this.uow.run(async () => {
-      const [r] = await this.ds.query(
+      const [r] = await tenantQuery(this.ds, 
         `INSERT INTO collection_costs (cost_date, category, description, amount, organization_id, created_by_id)
          VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
         [input.costDate, input.category, input.description.trim(), input.amount, input.organizationId ?? null, userId],
@@ -80,7 +81,7 @@ export class CollectionCostsService {
   async update(id: number, input: CostInput) {
     const before = await this.get(id);
     await this.uow.run(async () => {
-      await this.ds.query(
+      await tenantQuery(this.ds, 
         `UPDATE collection_costs SET cost_date = $2, category = $3, description = $4, amount = $5, organization_id = $6, updated_at = now() WHERE id = $1`,
         [id, input.costDate, input.category, input.description.trim(), input.amount, input.organizationId ?? null],
       );
@@ -94,7 +95,7 @@ export class CollectionCostsService {
   async remove(id: number) {
     const before = await this.get(id);
     await this.uow.run(async () => {
-      await this.ds.query('DELETE FROM collection_costs WHERE id = $1', [id]);
+      await tenantQuery(this.ds, 'DELETE FROM collection_costs WHERE id = $1', [id]);
       await this.audit.record({ action: 'COLLECTION_COST_DELETED', entity: 'collection_cost', entityId: id, payload: { before } });
     });
   }

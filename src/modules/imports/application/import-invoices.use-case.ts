@@ -9,6 +9,7 @@ import { AuditTrail } from '@/shared/application/audit-trail.port';
 import { UnitOfWork } from '@/shared/application/unit-of-work.port';
 import { DomainError } from '@/shared/domain/errors';
 import { ImportErrorReportWriter, ImportSummary, pick, RowError, SpreadsheetReader } from '../domain/spreadsheet.port';
+import { tenantQuery } from '@/infrastructure/database/transaction-context';
 
 /** "1.234,56" | "1234.56" | "1 234,56" → "1234.56" */
 const parseAmount = (raw: string): string | null => {
@@ -64,7 +65,7 @@ export class ImportInvoicesUseCase {
     const [existingRefs, debtorIds, currencies] = await Promise.all([
       this.invoices.existingReferences(rows.map((r) => r.reference).filter(Boolean)),
       this.debtors.findIdsByNameAndNif(rows.filter((r) => r.debtor && r.nif).map((r) => ({ name: r.debtor, nif: r.nif }))),
-      this.ds.query('SELECT id, code AS "rawCode", lower(code) AS code, lower(symbol) AS symbol, lower(name) AS name FROM currencies WHERE is_active') as Promise<Array<{ id: number; rawCode: string; code: string; symbol: string; name: string }>>,
+      tenantQuery(this.ds, 'SELECT id, code AS "rawCode", lower(code) AS code, lower(symbol) AS symbol, lower(name) AS name FROM currencies WHERE is_active') as Promise<Array<{ id: number; rawCode: string; code: string; symbol: string; name: string }>>,
     ]);
     // aceita código ISO (AOA), símbolo (Kz), nome (Kwanza) e aliases comuns (AKZ)
     const currencyOf = (v: string) => {
@@ -76,7 +77,7 @@ export class ImportInvoicesUseCase {
     const currencyList = currencies.map((c) => c.rawCode).join(', ');
 
     // para explicar porque é que o devedor não foi encontrado (nome existe com outro NIF, ou o contrário)
-    const candidates = (await this.ds.query(
+    const candidates = (await tenantQuery(this.ds, 
       `SELECT name, nif FROM debtors WHERE lower(name) = ANY($1::text[]) OR lower(nif) = ANY($2::text[])`,
       [[...new Set(rows.map((r) => r.debtor.toLowerCase()).filter(Boolean))], [...new Set(rows.map((r) => r.nif.toLowerCase()).filter(Boolean))]],
     )) as Array<{ name: string; nif: string }>;

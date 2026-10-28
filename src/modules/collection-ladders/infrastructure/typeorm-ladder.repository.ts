@@ -63,7 +63,7 @@ export class TypeOrmLadderRepository extends BaseTypeOrmRepository implements La
        SELECT $1, d, a, r, p, t, m, f, dc, ds, dm
          FROM unnest($2::int[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::int[], $9::text[], $10::text[], $11::text[])
               AS x(d, a, r, p, t, m, f, dc, ds, dm)
-       ON CONFLICT (ladder_id, day_offset) WHERE removed_at IS NULL
+       ON CONFLICT (tenant_id, ladder_id, day_offset) WHERE removed_at IS NULL
        DO UPDATE SET action_type = EXCLUDED.action_type, recipients = EXCLUDED.recipients, priority = EXCLUDED.priority,
                      title = EXCLUDED.title, message_template = EXCLUDED.message_template,
                      fulfillment_days = EXCLUDED.fulfillment_days, debtor_channel = EXCLUDED.debtor_channel,
@@ -180,6 +180,10 @@ export class TypeOrmLadderEngine extends BaseTypeOrmRepository implements Ladder
            JOIN process_assignments pa ON pa.process_id = p.id
            LEFT JOIN wallet_agents wa ON wa.agent_id = pa.user_id
           WHERE p.closed_at IS NULL AND p.start_date IS NOT NULL
+            -- processo com negociação activa sai da régua normal: quem o acompanha são os lembretes de parcelas da régua master.
+            -- Quando a negociação termina sem pagamento, retoma no dia em que está (os passos entretanto passados não são enviados,
+            -- salvo os da janela de recuperação).
+            AND NOT EXISTS (SELECT 1 FROM negotiation_processes np WHERE np.process_id = p.id AND np.is_active)
        ), due AS (
          SELECT pr.*, s.id AS step_id, l.id AS ladder_id, l.version, s.day_offset, s.action_type,
                 s.recipients, s.priority, s.title, s.message_template, s.fulfillment_days,
@@ -194,7 +198,7 @@ export class TypeOrmLadderEngine extends BaseTypeOrmRepository implements Ladder
                 CASE WHEN fulfillment_days IS NULL THEN 'NOT_TRACKED' ELSE 'PENDING' END,
                 CASE WHEN fulfillment_days IS NULL THEN NULL ELSE CAST($1 AS date) + fulfillment_days END
            FROM due
-         ON CONFLICT (process_id, step_id) DO NOTHING
+         ON CONFLICT (tenant_id, process_id, step_id) DO NOTHING
          RETURNING process_id, step_id
        )
        SELECT d.process_id AS "processId", d.step_id AS "stepId", d.day, d.agent_id AS "agentId", d.manager_id AS "managerId",
@@ -265,7 +269,7 @@ export class TypeOrmLadderEngine extends BaseTypeOrmRepository implements Ladder
       `WITH hit AS (
          SELECT p.id AS process_id, deb.name AS debtor_name, pa.user_id AS agent_id, wa.manager_id, ${PROCESS_DAY} AS day, cp.max_collection_days AS max_days
            FROM processes p
-           JOIN collection_policies cp ON cp.id = 1
+           JOIN collection_policies cp ON cp.id = app_tenant_id()
            JOIN debtors deb ON deb.id = p.debtor_id
            LEFT JOIN process_assignments pa ON pa.process_id = p.id
            LEFT JOIN wallet_agents wa ON wa.agent_id = pa.user_id

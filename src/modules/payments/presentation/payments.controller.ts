@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
@@ -12,7 +12,7 @@ import { IdPipe } from '@/shared/presentation/id-param.dto';
 import { assertFileType, IMAGE_TYPES, PDF_TYPES, toBinary } from '@/shared/presentation/upload';
 import { PAYMENT_METHOD_MANAGE_PERMISSION } from '../application/payment-authority';
 import { CurrenciesAdminUseCase, PaymentMethodsUseCase } from '../application/payment-catalog.use-cases';
-import { CancelPaymentUseCase, ConfirmPaymentUseCase, ReversePaymentUseCase } from '../application/payment-decision.use-cases';
+import { CancelPaymentUseCase, ConfirmPaymentUseCase, DeletePaymentUseCase, ReversePaymentUseCase } from '../application/payment-decision.use-cases';
 import { PaymentQueriesUseCase } from '../application/payment-queries.use-case';
 import { RegisterPaymentUseCase } from '../application/register-payment.use-case';
 import { PAYMENT_SORTABLE } from '../domain/payment.repository';
@@ -33,6 +33,7 @@ import { DataSource } from 'typeorm';
 import { collectAllPages } from '@/shared/application/export-all';
 import { activeFilters, entityName, exportUserName, pdfResponse, rangeLabel, yesNo } from '@/shared/presentation/pdf-export';
 import { paymentsPdf, PAYMENT_LABEL } from '@/modules/reports/application/list-pdfs';
+import { tenantQuery } from '@/infrastructure/database/transaction-context';
 
 const PROOF_TYPES = { ...PDF_TYPES, ...IMAGE_TYPES };
 
@@ -44,6 +45,7 @@ export class PaymentsController {
     private readonly register: RegisterPaymentUseCase,
     private readonly confirm: ConfirmPaymentUseCase,
     private readonly cancel: CancelPaymentUseCase,
+    private readonly remove: DeletePaymentUseCase,
     private readonly reverse: ReversePaymentUseCase,
     private readonly queries: PaymentQueriesUseCase,
     @InjectDataSource() private readonly ds: DataSource,
@@ -92,7 +94,7 @@ export class PaymentsController {
     const sort = parseSort(q.sort, PAYMENT_SORTABLE);
     const all = await collectAllPages((page, perPage) => this.queries.list({ ...q, statuses: q.status, sort, page, perPage }));
     const ids = [...new Set(all.rows.map((p) => p.debtorId))];
-    const names: Array<{ id: number; name: string }> = ids.length ? await this.ds.query('SELECT id, name FROM debtors WHERE id = ANY($1::int[])', [ids]) : [];
+    const names: Array<{ id: number; name: string }> = ids.length ? await tenantQuery(this.ds, 'SELECT id, name FROM debtors WHERE id = ANY($1::int[])', [ids]) : [];
     const filters = activeFilters([
       ['Pesquisa', q.search], ['Estado', q.status?.length ? q.status.map((x) => PAYMENT_LABEL[x] ?? x).join(', ') : null],
       ['Recebido por', q.receiver === 'AGENCY' ? 'Agência' : q.receiver === 'CREDITOR' ? 'Credor' : null],
@@ -149,6 +151,15 @@ export class PaymentsController {
   async cancelOne(@CurrentUser() me: AuthenticatedUser, @Param('id', IdPipe) id: number, @Body() d: ReasonDto) {
     await this.cancel.execute(me, String(id), d.reason);
     return { message: 'Pagamento anulado' };
+  }
+
+  @Delete(':id')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Eliminar pagamento PENDENTE registado por engano (só quem o registou; motivo obrigatório). Confirmado não se elimina: estorno.' })
+  @RequirePermissions(P.PAYMENT_REGISTER)
+  async deleteOne(@CurrentUser() me: AuthenticatedUser, @Param('id', IdPipe) id: number, @Body() d: ReasonDto) {
+    await this.remove.execute(me, String(id), d.reason);
+    return { message: 'Pagamento eliminado' };
   }
 
   @Post(':id/reverse')

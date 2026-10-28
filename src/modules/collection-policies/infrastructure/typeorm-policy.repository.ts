@@ -24,13 +24,13 @@ export class TypeOrmPolicyRepository extends BaseTypeOrmRepository implements Po
       `SELECT name, description, version, grace_days AS "graceDays", max_collection_days AS "maxCollectionDays", max_steps AS "maxSteps",
               max_contacts_per_process AS "maxContactsPerProcess", allowed_debtor_channels AS "allowedDebtorChannels",
               min_days_between_debtor_messages AS "minDaysBetweenDebtorMessages", updated_at AS "updatedAt"
-         FROM collection_policies WHERE id = 1 ${lock ? 'FOR UPDATE' : ''}`,
+         FROM collection_policies WHERE id = app_tenant_id() ${lock ? 'FOR UPDATE' : ''}`,
     );
     if (!p) return null;
     const rules: PolicyStepRule[] = await this.manager.query(
       `SELECT action_type AS "actionType", min_day AS "minDay", max_day AS "maxDay",
               max_fulfillment_days AS "maxFulfillmentDays", is_required AS "required"
-         FROM collection_policy_step_rules WHERE policy_id = 1 ORDER BY action_type`,
+         FROM collection_policy_step_rules WHERE policy_id = app_tenant_id() ORDER BY action_type`,
     );
     return { ...p, rules };
   }
@@ -39,7 +39,7 @@ export class TypeOrmPolicyRepository extends BaseTypeOrmRepository implements Po
     await this.manager.query(
       `INSERT INTO collection_policies (id, name, description, grace_days, max_collection_days, max_steps, max_contacts_per_process,
                                         allowed_debtor_channels, min_days_between_debtor_messages, updated_by_id)
-       VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9)
+       VALUES (app_tenant_id(), $1, $2, $3, $4, $5, $6, $7, $8, $9)
        ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, grace_days = EXCLUDED.grace_days,
          max_collection_days = EXCLUDED.max_collection_days, max_steps = EXCLUDED.max_steps,
          max_contacts_per_process = EXCLUDED.max_contacts_per_process, allowed_debtor_channels = EXCLUDED.allowed_debtor_channels,
@@ -48,7 +48,7 @@ export class TypeOrmPolicyRepository extends BaseTypeOrmRepository implements Po
       [input.name, input.description, input.graceDays, input.maxCollectionDays, input.maxSteps, input.maxContactsPerProcess,
         input.allowedDebtorChannels, input.minDaysBetweenDebtorMessages, updatedById],
     );
-    await this.manager.query('DELETE FROM collection_policy_step_rules WHERE policy_id = 1');
+    await this.manager.query('DELETE FROM collection_policy_step_rules WHERE policy_id = app_tenant_id()');
     await this.manager.query(
       `INSERT INTO collection_policy_step_rules (policy_id, action_type, min_day, max_day, max_fulfillment_days, is_required)
        SELECT 1, a, mn, mx, f, r FROM unnest($1::text[], $2::int[], $3::int[], $4::int[], $5::boolean[]) AS x(a, mn, mx, f, r)`,
@@ -61,7 +61,7 @@ export class TypeOrmPolicyRepository extends BaseTypeOrmRepository implements Po
   async limitsForProcess(processId: number): Promise<ProcessLimits | null> {
     const [r] = await this.manager.query(
       `SELECT p.contacts_count AS "contactsCount", cp.max_contacts_per_process AS "maxContactsPerProcess"
-         FROM processes p LEFT JOIN collection_policies cp ON cp.id = 1
+         FROM processes p LEFT JOIN collection_policies cp ON cp.id = app_tenant_id()
         WHERE p.id = $1 FOR UPDATE OF p`,
       [processId],
     );

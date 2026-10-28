@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Get, HttpCode, Param, Post, Res, UploadedFile, UploadedFiles, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, NotFoundException, Controller, Get, HttpCode, Param, Post, Res, UploadedFile, UploadedFiles, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
@@ -103,6 +103,9 @@ export class ImportsController {
   @ApiOperation({ summary: 'Descarregar relatório de erros de importação' })
   async downloadReport(@Param('name') name: string, @Res() res: Response) {
     if (!/^[0-9a-f-]{36}\.xlsx$/.test(name)) throw new BadRequestException('Nome inválido');
-    res.download(this.storage.absolutePath(`import-errors/${name}`));
+    // só o relatório da empresa de quem pede (pasta da empresa); de outra empresa → não encontrado
+    const path = await this.storage.ownPath(`import-errors/${name}`);
+    if (!(await this.storage.exists(path))) throw new NotFoundException('Relatório não encontrado');
+    res.download(this.storage.absolutePath(path));
   }
 }

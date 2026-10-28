@@ -1,0 +1,10 @@
+{
+  "moduleFileExtensions": ["js", "json", "ts"],
+  "rootDir": "..",
+  "testRegex": "test/tenancy/.*\\.e2e-spec\\.ts$",
+  "transform": { "^.+\\.(t|j)s$": ["ts-jest", { "isolatedModules": true }] },
+  "moduleNameMapper": { "^@/(.*)$": "<rootDir>/src/$1" },
+  "testEnvironment": "node",
+  "testTimeout": 60000,
+  "maxWorkers": 1
+}

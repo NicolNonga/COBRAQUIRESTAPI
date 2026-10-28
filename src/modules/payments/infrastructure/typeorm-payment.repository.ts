@@ -123,6 +123,11 @@ export class TypeOrmPaymentRepository extends BaseTypeOrmRepository implements P
     return n > 0;
   }
 
+  async deletePending(id: string, version: number): Promise<boolean> {
+    const [, n] = await this.manager.query(`DELETE FROM payments WHERE id = $1 AND version = $2 AND status = 'PENDING'`, [id, version]);
+    return n > 0;
+  }
+
   async markReversed(id: string, version: number, byUserId: number, reason: string): Promise<boolean> {
     const [, n] = await this.manager.query(
       `UPDATE payments SET status = 'REVERSED', reversed_by_id = $3, reversed_at = now(), reverse_reason = $4,

@@ -7,6 +7,7 @@ import { DebtorEmailHandler, DebtorSmsHandler } from './debtor-messages.handlers
 
 const restrictions = (blocked: MessageChannel[], addResult: number | null = 1) =>
   ({ blocked: async (ids: number[]) => new Map(blocked.length ? ids.map((i) => [i, new Set(blocked)]) : []), add: async () => addResult }) as unknown as ContactRestrictions;
+const gate = { partition: async (ids: number[]) => ({ open: ids, closed: [] }), markSent: async () => undefined, cancelMessage: async () => undefined } as never;
 const env = (m: 'send' | 'log') => ({ get: (_k: string, d?: string) => m ?? d }) as unknown as ConfigService;
 const msg = { payload: { debtorId: 3, debtorName: 'Ana', processId: 9, stepId: 1, to: 'ana@exemplo.ao', text: 'Aviso' } } as never;
 
@@ -19,18 +20,18 @@ describe('Oposição do devedor (Lei 22/11, art. 27.º)', () => {
 
   it('email: com oposição, não envia', async () => {
     const sent: unknown[] = [];
-    const h = new DebtorEmailHandler({ send: async (x: unknown) => void sent.push(x) } as never, env('send'), restrictions(['EMAIL']));
+    const h = new DebtorEmailHandler({ send: async (x: unknown) => void sent.push(x) } as never, env('send'), restrictions(['EMAIL']), gate);
     await h.handle(msg);
     expect(sent).toHaveLength(0);
   });
   it('email: sem oposição, envia; oposição só a SMS não bloqueia email', async () => {
     const sent: unknown[] = [];
-    const h = new DebtorEmailHandler({ send: async (x: unknown) => void sent.push(x) } as never, env('send'), restrictions(['SMS']));
+    const h = new DebtorEmailHandler({ send: async (x: unknown) => void sent.push(x) } as never, env('send'), restrictions(['SMS']), gate);
     await h.handle(msg);
     expect(sent).toHaveLength(1);
   });
   it('SMS: com oposição, termina sem erro (mensagem suprimida, não repetida)', async () => {
-    const h = new DebtorSmsHandler(restrictions(['SMS']));
+    const h = new DebtorSmsHandler(restrictions(['SMS']), gate);
     await expect(h.handle({ payload: { ...(msg as any).payload, to: '+244923000000' } } as never)).resolves.toBeUndefined();
   });
 

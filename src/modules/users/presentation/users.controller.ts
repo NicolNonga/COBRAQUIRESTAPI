@@ -42,8 +42,8 @@ export class UsersController {
   @ApiOperation({ summary: 'Criar utilizador (palavra-passe gerada e enviada por email após commit)' })
   @RequirePermissions(P.USER_CREATE)
   async create(@Body() dto: CreateUserDto) {
-    const { id } = await this.createUser.execute(dto);
-    return { message: 'Utilizador Criado', id };
+    const { id, temporaryPassword } = await this.createUser.execute(dto);
+    return { message: 'Utilizador Criado', id, temporaryPassword };
   }
 
   @Get()
@@ -110,8 +110,8 @@ export class UsersController {
   @Put(':userId/redefinar_senha')
   @RequirePermissions(P.USER_RESET_PASSWORD)
   async resetPassword(@Param('userId', IdPipe) id: number) {
-    await this.adminReset.execute(id);
-    return { message: 'Palavra-passe redefinida' };
+    const { temporaryPassword } = await this.adminReset.execute(id);
+    return { message: 'Palavra-passe redefinida', temporaryPassword };
   }
 
   @Put(':userId')

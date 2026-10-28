@@ -16,9 +16,21 @@ export abstract class NegotiationRepository {
   abstract create(
     input: NegotiationInput,
     createdById: number | null,
-    opts?: { status?: Extract<NegotiationStatus, 'ACTIVE' | 'PENDING_APPROVAL'>; previousNegotiationId?: number },
+    opts?: {
+      status?: Extract<NegotiationStatus, 'ACTIVE' | 'PENDING_APPROVAL' | 'PENDING_CLIENT'>;
+      previousNegotiationId?: number;
+      /** false: proposta de renegociação; os processos continuam no acordo anterior até o cliente confirmar */
+      processesActive?: boolean;
+      /** fim do prazo de validação pelo cliente (obrigatório em PENDING_CLIENT) */
+      clientValidationExpiresAt?: Date | null;
+    },
   ): Promise<Negotiation>;
-  abstract approve(id: number, expectedVersion: number, approverId: number): Promise<boolean>;
+  /** aprovação interna: segue para o cliente validar (PENDING_CLIENT), até `clientValidationExpiresAt` */
+  abstract approve(id: number, expectedVersion: number, approverId: number, clientValidationExpiresAt: Date): Promise<boolean>;
+  /** liberta os processos e cancela as prestações em aberto (acordo que terminou sem entrar em vigor) */
+  abstract releaseProcessesAndInstallments(id: number): Promise<void>;
+  /** proposta de renegociação confirmada: os processos passam para este acordo */
+  abstract activateProcesses(id: number): Promise<void>;
   abstract reject(id: number, expectedVersion: number, approverId: number, reason: string): Promise<boolean>;
   /** quebra manual; liberta os processos para renegociação */
   abstract break(id: number, expectedVersion: number, byUserId: number, reason: string): Promise<boolean>;

@@ -12,6 +12,7 @@ import { CollectionCostsService } from '../application/collection-costs.service'
 import { agingPdf, brokenPdf, cashFlowPdf, contactsPdf, dateS, disputesPdf, kpiPdf, PdfContext } from '../application/report-pdfs';
 import { ReportsService } from '../application/reports.service';
 import { AGING_BUCKETS, AgingBucket, CONTACT_STATUS_LABEL, COST_CATEGORIES, COST_CATEGORY_LABEL, CostCategory } from '../domain/kpi-formulas';
+import { tenantQuery } from '@/infrastructure/database/transaction-context';
 
 const toBool = ({ value }: { value: unknown }) => (value === undefined ? undefined : value === true || value === 'true' || value === '1');
 const toStr = ({ value }: { value: unknown }) => (typeof value === 'number' ? value.toString() : value);
@@ -73,7 +74,7 @@ export class ReportsController {
 
   /** contexto do PDF: quem gerou + filtros legíveis */
   private async ctx(me: AuthenticatedUser, extra: Array<[string, string | null | undefined]>, ids: { organizationId?: number; agentId?: number; contactTypeId?: number }): Promise<PdfContext> {
-    const [names, [u]] = await Promise.all([this.reports.filterLabels(ids), this.ds.query('SELECT coalesce(full_name, email) AS name FROM users WHERE id = $1', [me.id])]);
+    const [names, [u]] = await Promise.all([this.reports.filterLabels(ids), tenantQuery(this.ds, 'SELECT coalesce(full_name, email) AS name FROM users WHERE id = $1', [me.id])]);
     const filters: Array<[string, string]> = [];
     for (const [k, v] of extra) if (v) filters.push([k, v]);
     filters.push(['Credor', names.org ?? 'Todos']);

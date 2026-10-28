@@ -8,8 +8,10 @@ import { UnitOfWork } from '@/shared/application/unit-of-work.port';
 import { ConflictError, ForbiddenError, NotFoundError } from '@/shared/domain/errors';
 import { assertTransition, NEGOTIATION_SETTINGS, NegotiationSettings } from '../domain/negotiation-lifecycle';
 import { Negotiation, NegotiationRepository } from '../domain/negotiation.repository';
+import { ClientValidationService } from './client-validation.service';
+import { luandaDate } from '@/shared/domain/luanda-date';
 
-export const luandaToday = (clock: Clock) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Luanda' }).format(clock.now());
+export const luandaToday = (clock: Clock) => luandaDate(clock.now());
 
 const load = async (repo: NegotiationRepository, id: number): Promise<Negotiation> => {
   const n = await repo.findForUpdate(id); // FOR UPDATE: serializa decisões concorrentes sobre o mesmo acordo
@@ -41,18 +43,27 @@ export class ApproveNegotiationUseCase {
     private readonly notifications: NotificationPublisher,
     private readonly uow: UnitOfWork,
     private readonly audit: AuditTrail,
+    private readonly clientValidation: ClientValidationService,
   ) {}
 
+  /** Aprovação interna: o acordo ainda não entra em vigor; segue para o cliente validar (email com link). */
   execute(me: AuthenticatedUser, id: number) {
     return this.uow.run(async () => {
       const neg = await load(this.repo, id);
-      assertTransition(neg.status, 'ACTIVE');
+      assertTransition(neg.status, 'PENDING_CLIENT');
       await this.guard.assertCanDecide(me, neg);
-      if (!(await this.repo.approve(id, neg.version, me.id))) throw new ConflictError('A negociação foi alterada em simultâneo');
+      const expiresAt = await this.clientValidation.expiryFor(id);
+      if (!(await this.repo.approve(id, neg.version, me.id, expiresAt))) throw new ConflictError('A negociação foi alterada em simultâneo');
+      const sent = await this.clientValidation.start(id, me.id);
       if (neg.createdById) {
-        await this.notifications.publish({ userId: neg.createdById, type: 'negotiation.approved', title: 'Negociação aprovada', message: `A negociação #${id} foi aprovada e está em vigor.`, data: { negotiationId: id }, priority: 'medium' });
+        await this.notifications.publish({
+          userId: neg.createdById, type: 'negotiation.approved', title: 'Negociação aprovada',
+          message: `A negociação #${id} foi aprovada e enviada ao cliente para validação. Só entra em vigor quando o cliente confirmar.`,
+          data: { negotiationId: id }, priority: 'medium',
+        });
       }
       await this.audit.record({ action: 'NEGOTIATION_APPROVED', entity: 'negotiation', entityId: id });
+      return sent;
     });
   }
 }
@@ -65,6 +76,7 @@ export class RejectNegotiationUseCase {
     private readonly notifications: NotificationPublisher,
     private readonly uow: UnitOfWork,
     private readonly audit: AuditTrail,
+    private readonly clientValidation: ClientValidationService,
   ) {}
 
   execute(me: AuthenticatedUser, id: number, reason: string) {
@@ -73,6 +85,8 @@ export class RejectNegotiationUseCase {
       assertTransition(neg.status, 'REJECTED');
       await this.guard.assertCanDecide(me, neg);
       if (!(await this.repo.reject(id, neg.version, me.id, reason))) throw new ConflictError('A negociação foi alterada em simultâneo');
+      // renegociação rejeitada: o acordo anterior nunca deixou de estar em vigor; as facturas reservadas voltam a ficar livres
+      await this.clientValidation.endProposal(id);
       if (neg.createdById) {
         await this.notifications.publish({ userId: neg.createdById, type: 'negotiation.rejected', title: 'Negociação rejeitada', message: `A negociação #${id} foi rejeitada: ${reason}`, data: { negotiationId: id, reason }, priority: 'high' });
       }

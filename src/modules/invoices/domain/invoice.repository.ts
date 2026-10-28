@@ -64,6 +64,15 @@ export type InvoiceField =
 
 export const INVOICE_SORTABLE = ['dueDate', 'issueDate', 'amount', 'createdAt', 'reference', 'debtorName'] as const;
 
+/** Onde está a factura no fluxo de cobrança (para o ecrã não confundir "em aberto" com "em cobrança"). */
+export interface InvoiceWhereabouts {
+  overdueDays: number;
+  /** processo de cobrança a que está ligada (null: ainda não entrou em cobrança) */
+  processId: number | null;
+  /** vencida fora do acordo activo do cliente, à espera de o cliente aceitar a inclusão */
+  outsideAgreement: { negotiationId: number; status: string } | null;
+}
+
 export abstract class InvoiceQueries {
-  abstract search(criteria: Criteria<InvoiceField>): Promise<Page<Invoice & { overdueDays: number }>>;
+  abstract search(criteria: Criteria<InvoiceField>): Promise<Page<Invoice & InvoiceWhereabouts>>;
 }

@@ -27,6 +27,14 @@ function arg(name: string): string | undefined {
   return i > -1 ? process.argv[i + 1] : undefined;
 }
 
+/** empresa onde os seeds escrevem: --tenant <id>, SEED_TENANT_ID ou 1 */
+const seedTenant = (): string => {
+  const i = process.argv.indexOf('--tenant');
+  const v = i > -1 ? process.argv[i + 1] : process.env.SEED_TENANT_ID ?? '1';
+  if (!/^\d+$/.test(String(v))) throw new Error('--tenant deve ser o número da empresa');
+  return String(v);
+};
+
 async function run(): Promise<void> {
   const email = arg('email')?.trim().toLowerCase();
   if (!email || !email.includes('@')) throw new Error('Indique o email: npm run user:create -- --email nome@empresa.ao');
@@ -39,11 +47,13 @@ async function run(): Promise<void> {
   const ds = await dataSource.initialize();
   try {
     await ds.transaction(async (m) => {
+      // os dados de referência e os utilizadores ficam numa empresa (RLS): SEED_TENANT_ID ou --tenant, por omissão a 1
+      await m.query("SELECT set_config('app.tenant_id', $1, true)", [seedTenant()]);
       await syncPermissionCatalog((sql, p) => m.query(sql, p));
       if (roleSlug === 'financeiro_role') {
         const created: Array<{ id: number }> = await m.query(
           `INSERT INTO roles (slug, name, description, is_manager) VALUES ('financeiro_role', 'Financeiro', 'Confirma pagamentos e liquida credores', false)
-           ON CONFLICT (slug) DO NOTHING RETURNING id`,
+           ON CONFLICT (tenant_id, slug) DO NOTHING RETURNING id`,
         );
         if (created.length) {
           await m.query(

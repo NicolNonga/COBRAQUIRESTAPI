@@ -42,7 +42,7 @@ export class OutboxController {
   @Get('stats')
   @ApiOperation({ summary: 'Contagem de mensagens por estado' })
   async stats() {
-    return { data: await this.store.stats() };
+    return { data: await this.store.stats(true) };
   }
 
   @Get()

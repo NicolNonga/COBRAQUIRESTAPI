@@ -6,6 +6,7 @@ import { IsDateString, IsInt, IsOptional, IsString, Max, MaxLength, Min } from '
 import { DataSource } from 'typeorm';
 import { RequirePermissions } from '@/modules/auth/presentation/require-permissions.decorator';
 import { resolveAuditReferences } from './audit-references';
+import { tenantQuery } from '@/infrastructure/database/transaction-context';
 
 export const AUDIT_VIEW_PERMISSION = 'audit_view_permission';
 
@@ -59,7 +60,7 @@ export class AuditLogsController {
        ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
        ORDER BY a.created_at DESC, a.id DESC
        LIMIT ${p(q.perPage)} OFFSET ${p((q.page - 1) * q.perPage)}`;
-    const rows: Array<Record<string, unknown> & { total: string }> = await this.ds.query(sql, params);
+    const rows: Array<Record<string, unknown> & { total: string }> = await tenantQuery(this.ds, sql, params);
     const total = rows.length ? Number(rows[0].total) : 0;
     return {
       meta: { total, perPage: q.perPage, currentPage: q.page, lastPage: Math.max(1, Math.ceil(total / q.perPage)), firstPage: 1 },
@@ -71,14 +72,14 @@ export class AuditLogsController {
   @Get('stats')
   @ApiOperation({ summary: 'Resumo das últimas 24 horas' })
   async stats() {
-    const [r] = await this.ds.query(`
+    const [r] = await tenantQuery(this.ds, `
       SELECT count(*)::int AS events,
              count(DISTINCT actor_id)::int AS users,
              count(*) FILTER (WHERE action LIKE '%LOGIN%')::int AS logins,
              count(*) FILTER (WHERE entity IN ('payment','negotiation','creditor_settlement'))::int AS financial
         FROM audit_logs WHERE created_at >= now() - interval '24 hours'`);
-    const actions: Array<{ action: string }> = await this.ds.query('SELECT DISTINCT action FROM audit_logs ORDER BY action');
-    const entities: Array<{ entity: string }> = await this.ds.query('SELECT DISTINCT entity FROM audit_logs ORDER BY entity');
+    const actions: Array<{ action: string }> = await tenantQuery(this.ds, 'SELECT DISTINCT action FROM audit_logs ORDER BY action');
+    const entities: Array<{ entity: string }> = await tenantQuery(this.ds, 'SELECT DISTINCT entity FROM audit_logs ORDER BY entity');
     return { data: { ...r, actions: actions.map((a) => a.action), entities: entities.map((e) => e.entity) } };
   }
 }

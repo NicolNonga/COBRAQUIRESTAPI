@@ -60,7 +60,8 @@ export const allowedOrigins = (cfg: Cfg): string[] | null => {
  */
 export const csrfOriginGuard = (allowed: string[] | null) => (req: Request, res: Response, next: NextFunction): void => {
   const safe = req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS';
-  if (safe || allowed === null || req.headers.authorization || !tokenFromCookie(req)) return next();
+  const usesCookie = !!tokenFromCookie(req) || !!parseCookies(req.headers.cookie)['cobraqui_platform_token'];
+  if (safe || allowed === null || req.headers.authorization || !usesCookie) return next();
   let origin = req.headers.origin;
   if (!origin && req.headers.referer) {
     try {

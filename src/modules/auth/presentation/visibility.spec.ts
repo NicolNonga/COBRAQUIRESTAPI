@@ -9,7 +9,7 @@ import { invoiceVisibleSql, processVisibleSql, userInScopeSql } from '@/infrastr
 import { VisibilityGuard } from './visibility.guard';
 import { fromBody, fromParam } from './visible-to.decorator';
 
-const user = (over: Partial<AuthenticatedUser> = {}): AuthenticatedUser => ({ id: 7, email: 'a@b.ao', roleId: 1, organizationId: 1, isManager: false, permissions: [], ...over });
+const user = (over: Partial<AuthenticatedUser> = {}): AuthenticatedUser => ({ id: 7, email: 'a@b.ao', tenantId: 1, roleId: 1, organizationId: 1, isManager: false, permissions: [], ...over });
 
 describe('âmbito de visibilidade', () => {
   it('agente vê só o seu; gestor a equipa; "ver todos" sobrepõe-se', () => {

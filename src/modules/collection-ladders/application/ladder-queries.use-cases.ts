@@ -43,7 +43,8 @@ export class LadderQueriesUseCase {
     return rows.map((r) => ({
       ...r,
       message: renderTemplate(r.messageTemplate, templateVars(r)),
-      debtorMessage: r.debtorMessageTemplate && r.debtorChannel !== 'NONE' ? renderTemplate(r.debtorMessageTemplate, templateVars(r)) : null,
+      // as mensagens ao devedor saem só pelos lembretes da régua master; a régua do agente já não as envia
+      debtorMessage: null,
       debtorSubject: r.debtorSubject ? renderTemplate(r.debtorSubject, templateVars(r)) : null,
     }));
   }

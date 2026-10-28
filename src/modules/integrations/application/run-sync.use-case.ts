@@ -66,10 +66,15 @@ export class RunSyncUseCase {
     private readonly assignWallets: AssignWalletProcessesUseCase,
   ) {}
 
+  /** leituras e escritas fora das páginas: cada uma numa transacção curta com a empresa definida (decisão 2) */
+  private tx<T>(fn: () => Promise<T>): Promise<T> {
+    return this.uow.run(fn);
+  }
+
   /** pedido manual: valida, reserva e devolve logo o id; a execução continua em segundo plano */
   async launch(req: RunRequest): Promise<{ runId: number }> {
     const { settings, release } = await this.prepare(req);
-    const runId = await this.runs.start({ trigger: req.trigger, mode: req.mode, provider: settings.provider, triggeredById: req.userId });
+    const runId = await this.tx(() => this.runs.start({ trigger: req.trigger, mode: req.mode, provider: settings.provider, triggeredById: req.userId }));
     const ctx = RequestContext.get();
     void RequestContext.run({ ...(ctx ?? {}), requestId: `integration-run:${runId}` }, () => this.execute(runId, settings, req, release));
     return { runId };
@@ -77,7 +82,7 @@ export class RunSyncUseCase {
 
   /** agendador: corre e espera; sem nada a fazer devolve null */
   async runScheduled(): Promise<{ runId: number; status: RunStatus } | null> {
-    const s = await this.settingsRepo.get();
+    const s = await this.tx(() => this.settingsRepo.get());
     if (s.status !== 'ACTIVE') return null;
     if (s.nextRunAt && s.nextRunAt.getTime() > Date.now()) return null;
     const mode: RunMode = !s.lastFullRunAt || Date.now() - s.lastFullRunAt.getTime() > FULL_EVERY_MS || !s.cursors.invoices ? 'FULL' : 'DELTA';
@@ -88,20 +93,20 @@ export class RunSyncUseCase {
       if (e instanceof ConflictError) return null; // outra réplica já está a correr
       throw e;
     }
-    const runId = await this.runs.start({ trigger: 'SCHEDULE', mode, provider: prepared.settings.provider, triggeredById: null });
+    const runId = await this.tx(() => this.runs.start({ trigger: 'SCHEDULE', mode, provider: prepared.settings.provider, triggeredById: null }));
     const status = await this.execute(runId, prepared.settings, { trigger: 'SCHEDULE', mode, userId: null }, prepared.release);
     return { runId, status };
   }
 
   private async prepare(req: RunRequest): Promise<{ settings: IntegrationSettings; release: () => Promise<void> }> {
-    const settings = await this.settingsRepo.get();
+    const settings = await this.tx(() => this.settingsRepo.get());
     if (req.mode !== 'DRY_RUN' && settings.status !== 'ACTIVE') {
       throw new BusinessRuleError('A integração não está activa. Active-a, ou corra uma simulação.');
     }
-    const release = await this.lease.tryAcquire(LEASE_KEY);
+    const release = await this.lease.tryAcquire(`${LEASE_KEY}:${RequestContext.requireTenant()}`);
     if (!release) throw new ConflictError('Já está a decorrer uma sincronização com o ERP. Aguarde que termine.');
     try {
-      await this.runs.failStale();
+      await this.tx(() => this.runs.failStale());
     } catch (e) {
       await release();
       throw e;
@@ -124,7 +129,7 @@ export class RunSyncUseCase {
         settings,
         connector,
         new Map(settings.companies.map((c) => [c.companyCode, c.organizationId])),
-        await this.ledger.currencyIds(),
+        await this.tx(() => this.ledger.currencyIds()),
         startedAt,
       );
       const full = req.mode !== 'DELTA' || !settings.cursors.invoices;
@@ -139,7 +144,7 @@ export class RunSyncUseCase {
         }
       } else {
         await this.steps(ctx, full);
-        await this.settingsRepo.saveCursor('invoices', new Date(startedAt.getTime() - 1000).toISOString());
+        await this.tx(() => this.settingsRepo.saveCursor('invoices', new Date(startedAt.getTime() - 1000).toISOString()));
         await this.runPipeline(ctx);
       }
       status = ctx.counters.reviewsOpened ? 'PARTIAL' : 'SUCCESS';
@@ -149,8 +154,8 @@ export class RunSyncUseCase {
       this.logger.error({ runId, err: e }, 'Sincronização com o ERP falhou');
       if (!dryRun) await this.afterFailure(settings, error).catch((x) => this.logger.error({ err: x }, 'Falha ao registar o insucesso'));
     } finally {
-      await this.runs
-        .finish(runId, { status, counters: ctx?.counters ?? {}, report: ctx?.report ?? [], error })
+      await this.tx(() => this.runs
+        .finish(runId, { status, counters: ctx?.counters ?? {}, report: ctx?.report ?? [], error }))
         .catch((x) => this.logger.error({ runId, err: x }, 'Falha ao fechar o registo da execução'));
       await release();
     }
@@ -186,7 +191,7 @@ export class RunSyncUseCase {
   private async linkExisting(ctx: SyncContext): Promise<void> {
     let afterId = 0;
     for (let page = 0; page < MAX_PAGES; page++) {
-      const batch = await this.ledger.unlinkedOpenInvoices(afterId, 200);
+      const batch = await this.tx(() => this.ledger.unlinkedOpenInvoices(afterId, 200));
       if (!batch.length) return;
       afterId = batch[batch.length - 1].invoiceId;
       const found = await ctx.connector.invoicesByReference(batch.map((b) => b.reference));
@@ -209,7 +214,7 @@ export class RunSyncUseCase {
   /** o que o ERP dizia estar em aberto e não veio na leitura completa: pergunta-se uma a uma (pagas, anuladas ou apagadas) */
   private async sweepUnseen(ctx: SyncContext): Promise<void> {
     for (let page = 0; page < MAX_PAGES; page++) {
-      const ids = await this.refs.openInvoicesNotSeenSince(ctx.startedAt, 200);
+      const ids = await this.tx(() => this.refs.openInvoicesNotSeenSince(ctx.startedAt, 200));
       const pending = ids.filter((x) => !ctx.handled.has(x));
       if (!pending.length) return;
       const found = await ctx.connector.invoicesByIds(pending);
@@ -235,38 +240,42 @@ export class RunSyncUseCase {
   }
 
   private async afterSuccess(settings: IntegrationSettings, full: boolean, ctx: SyncContext): Promise<void> {
-    await this.settingsRepo.recordOutcome({ ok: true, full, nextRunAt: new Date(Date.now() + settings.intervalMinutes * 60_000) });
-    const opened = ctx.counters.reviewsOpened ?? 0;
-    if (opened) {
+    await this.tx(async () => {
+      await this.settingsRepo.recordOutcome({ ok: true, full, nextRunAt: new Date(Date.now() + settings.intervalMinutes * 60_000) });
+      const opened = ctx.counters.reviewsOpened ?? 0;
+      if (opened) {
+        const managers = await this.ledger.integrationManagers();
+        await this.notifications.publish(
+          managers.map((userId) => ({
+            userId,
+            type: 'integration.review_required',
+            title: 'Casos da integração para rever',
+            message: `A sincronização com o ERP deixou ${opened} caso(s) para decidir (pagos com acordo activo, valores alterados, devedores incompletos…).`,
+            data: { runId: ctx.runId, opened },
+            actionUrl: '/integration/reviews',
+          })),
+        );
+      }
+      await this.audit.record({ action: 'INTEGRATION_SYNC', entity: 'integration_run', entityId: ctx.runId, payload: { counters: ctx.counters } });
+    });
+  }
+
+  private async afterFailure(settings: IntegrationSettings, error: string): Promise<void> {
+    await this.tx(async () => {
+      const failures = await this.settingsRepo.recordOutcome({ ok: false, full: false, nextRunAt: new Date(Date.now() + settings.intervalMinutes * 60_000) });
+      if (failures !== FAILURES_TO_ERROR) return;
+      await this.settingsRepo.setStatus('ERROR', null);
       const managers = await this.ledger.integrationManagers();
       await this.notifications.publish(
         managers.map((userId) => ({
           userId,
-          type: 'integration.review_required',
-          title: 'Casos da integração para rever',
-          message: `A sincronização com o ERP deixou ${opened} caso(s) para decidir (pagos com acordo activo, valores alterados, devedores incompletos…).`,
-          data: { runId: ctx.runId, opened },
-          actionUrl: '/integration/reviews',
+          type: 'integration.failed',
+          title: 'Integração com o ERP parada',
+          message: `A sincronização com o ERP falhou ${FAILURES_TO_ERROR} vezes seguidas e foi suspensa. Último erro: ${error.slice(0, 300)}`,
+          priority: 'high' as const,
+          actionUrl: '/integration',
         })),
       );
-    }
-    await this.audit.record({ action: 'INTEGRATION_SYNC', entity: 'integration_run', entityId: ctx.runId, payload: { counters: ctx.counters } });
-  }
-
-  private async afterFailure(settings: IntegrationSettings, error: string): Promise<void> {
-    const failures = await this.settingsRepo.recordOutcome({ ok: false, full: false, nextRunAt: new Date(Date.now() + settings.intervalMinutes * 60_000) });
-    if (failures !== FAILURES_TO_ERROR) return;
-    await this.settingsRepo.setStatus('ERROR', null);
-    const managers = await this.ledger.integrationManagers();
-    await this.notifications.publish(
-      managers.map((userId) => ({
-        userId,
-        type: 'integration.failed',
-        title: 'Integração com o ERP parada',
-        message: `A sincronização com o ERP falhou ${FAILURES_TO_ERROR} vezes seguidas e foi suspensa. Último erro: ${error.slice(0, 300)}`,
-        priority: 'high' as const,
-        actionUrl: '/integration',
-      })),
-    );
+    });
   }
 }

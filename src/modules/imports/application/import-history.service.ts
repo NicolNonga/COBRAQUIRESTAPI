@@ -5,6 +5,7 @@ import { DataSource } from 'typeorm';
 import { FileStorage } from '@/shared/application/file-storage.port';
 import { DomainError, NotFoundError, ValidationError } from '@/shared/domain/errors';
 import { ImportSummary, RowError, SheetPreview, SpreadsheetReader } from '../domain/spreadsheet.port';
+import { tenantQuery } from '@/infrastructure/database/transaction-context';
 
 export type ImportKind = 'ORGANIZATIONS' | 'DEBTORS' | 'INVOICES' | 'INVOICE_PDFS';
 export type ImportStatus = 'SUCCESS' | 'PARTIAL' | 'FAILED';
@@ -97,7 +98,7 @@ export class ImportHistoryService {
     r: { status: ImportStatus; total: number; imported: number; failed: number; errors: RowError[]; errorReport: string | null; message: string | null },
   ): Promise<number | null> {
     try {
-      const [row] = (await this.ds.query(
+      const [row] = (await tenantQuery(this.ds, 
         `INSERT INTO import_batches (kind, status, file_name, file_size, file_path, error_report_path, total, imported, failed, errors, message, duration_ms, created_by_id)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13) RETURNING id`,
         [src.kind, r.status, src.fileName.slice(0, 255), src.size, filePath, r.errorReport, r.total, r.imported, r.failed,
@@ -123,7 +124,7 @@ export class ImportHistoryService {
       const s = p(`%${q.search.trim()}%`);
       where.push(`(b.file_name ILIKE ${s} OR u.full_name ILIKE ${s} OR u.email ILIKE ${s})`);
     }
-    const rows = (await this.ds.query(
+    const rows = (await tenantQuery(this.ds, 
       `${SELECT.replace('FROM import_batches b', ', count(*) OVER () AS "_total" FROM import_batches b')}
        ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
        ORDER BY b.created_at DESC, b.id DESC
@@ -138,7 +139,7 @@ export class ImportHistoryService {
   }
 
   async stats() {
-    const [r] = await this.ds.query(`
+    const [r] = await tenantQuery(this.ds, `
       SELECT count(*)::int AS batches,
              coalesce(sum(imported), 0)::int AS imported,
              coalesce(sum(failed), 0)::int AS failed,
@@ -148,7 +149,7 @@ export class ImportHistoryService {
   }
 
   async get(id: number): Promise<ImportBatchRow & { errors: RowError[] }> {
-    const [row] = (await this.ds.query(`${SELECT.replace('FROM import_batches b', ', b.errors FROM import_batches b')} WHERE b.id = $1`, [id])) as Array<
+    const [row] = (await tenantQuery(this.ds, `${SELECT.replace('FROM import_batches b', ', b.errors FROM import_batches b')} WHERE b.id = $1`, [id])) as Array<
       ImportBatchRow & { errors: RowError[] }
     >;
     if (!row) throw new NotFoundError('Importação não encontrada');
@@ -156,7 +157,7 @@ export class ImportHistoryService {
   }
 
   private async paths(id: number) {
-    const [row] = (await this.ds.query('SELECT file_name, file_path, error_report_path, kind FROM import_batches WHERE id = $1', [id])) as Array<{
+    const [row] = (await tenantQuery(this.ds, 'SELECT file_name, file_path, error_report_path, kind FROM import_batches WHERE id = $1', [id])) as Array<{
       file_name: string; file_path: string | null; error_report_path: string | null; kind: ImportKind;
     }>;
     if (!row) throw new NotFoundError('Importação não encontrada');

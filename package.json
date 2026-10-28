@@ -13,12 +13,17 @@
     "lint": "eslint \"{src,test}/**/*.ts\"",
     "test": "jest",
     "test:cov": "jest --coverage",
+    "test:tenancy": "jest --config test/jest-tenancy.json --runInBand --forceExit",
     "typeorm": "ts-node -r tsconfig-paths/register ./node_modules/typeorm/cli.js -d src/infrastructure/database/data-source.ts",
     "migration:run": "npm run typeorm -- migration:run",
     "migration:revert": "npm run typeorm -- migration:revert",
     "migration:generate": "npm run typeorm -- migration:generate",
     "seed": "ts-node -r tsconfig-paths/register src/infrastructure/database/seeds/run-seeds.ts",
-    "user:create": "ts-node -r tsconfig-paths/register src/infrastructure/database/seeds/create-user.ts"
+    "user:create": "ts-node -r tsconfig-paths/register src/infrastructure/database/seeds/create-user.ts",
+    "seed:demo": "ts-node -r tsconfig-paths/register src/infrastructure/database/seeds/demo-team.ts",
+    "platform:admin": "ts-node -r tsconfig-paths/register src/infrastructure/database/seeds/create-platform-admin.ts",
+    "files:by-tenant": "ts-node --transpile-only -r tsconfig-paths/register scripts/tenancy/migrate-files.ts",
+    "tenancy:check": "ts-node --transpile-only -r tsconfig-paths/register scripts/tenancy/check-isolation.ts"
   },
   "dependencies": {
     "@nestjs/common": "^10.4.15",

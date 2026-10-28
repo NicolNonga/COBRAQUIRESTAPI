@@ -142,7 +142,7 @@ export function processesPdf(rows: R[], ctx: ListPdfContext): Buffer {
 
 /* ───────────────────────────── Negociações ───────────────────────────── */
 export const NEGOTIATION_LABEL: Record<string, string> = {
-  PENDING_APPROVAL: 'Aguarda aprovação', ACTIVE: 'Em vigor', COMPLETED: 'Liquidado', BROKEN: 'Quebrado', REJECTED: 'Rejeitado', CANCELLED: 'Cancelado', RENEGOTIATED: 'Renegociado',
+  PENDING_APPROVAL: 'Aguarda aprovação', PENDING_CLIENT: 'Aguarda validação do cliente', REJECTED_BY_CLIENT: 'Recusado pelo cliente', EXPIRED: 'Expirado', ACTIVE: 'Em vigor', COMPLETED: 'Liquidado', BROKEN: 'Quebrado', REJECTED: 'Rejeitado', CANCELLED: 'Cancelado', RENEGOTIATED: 'Renegociado',
 };
 export function negotiationsPdf(rows: R[], ctx: ListPdfContext): Buffer {
   const debt = sum(rows, (x) => x.debtAmount);

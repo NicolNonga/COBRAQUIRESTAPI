@@ -5,6 +5,7 @@ import { OrganizationRepository } from '@/modules/organizations/domain/organizat
 import { AuditTrail } from '@/shared/application/audit-trail.port';
 import { UnitOfWork } from '@/shared/application/unit-of-work.port';
 import { ImportErrorReportWriter, ImportSummary, pick, RowError, SpreadsheetReader } from '../domain/spreadsheet.port';
+import { tenantQuery } from '@/infrastructure/database/transaction-context';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -29,7 +30,7 @@ export class ImportOrganizationsUseCase {
     }));
 
     // duplicados com credores já registados (nome, email e telefone são únicos)
-    const existing = (await this.ds.query(
+    const existing = (await tenantQuery(this.ds, 
       `SELECT name, lower(email) AS email, phone_number AS phone FROM organizations
         WHERE lower(name) = ANY($1::text[]) OR lower(email) = ANY($2::text[]) OR phone_number = ANY($3::text[])`,
       [rows.map((r) => r.name.toLowerCase()), rows.map((r) => r.email), rows.map((r) => r.phoneNumber)],

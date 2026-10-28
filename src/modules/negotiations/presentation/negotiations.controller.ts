@@ -18,6 +18,8 @@ import {
   CancelNegotiationDto,
   ReasonDto,
   RenegotiateDto,
+  DecideInclusionDto,
+  RenegotiationBalanceQuery,
   CreateNegotiationDto,
   ListNegotiationsQuery,
   SimulateInstallmentsDto,
@@ -36,6 +38,8 @@ import { PaginationQueryDto } from '@/shared/presentation/pagination.dto';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsOptional } from 'class-validator';
 import { fromBody, fromParam, VisibleTo } from '@/modules/auth/presentation/visible-to.decorator';
+import { DecideInclusionRequestsUseCase, ListInclusionRequestsUseCase } from '../application/inclusion-requests.use-cases';
+import { ClientValidationStatusUseCase, ResendClientValidationUseCase } from '../application/client-validation.use-cases';
 
 class NegotiationInvoicesQuery extends PaginationQueryDto {
   @ApiPropertyOptional({ enum: InvoiceStateCode, description: 'Filtrar por estado da factura' })
@@ -57,6 +61,10 @@ export class NegotiationsController {
     private readonly breakOne: L.BreakNegotiationUseCase,
     private readonly balance: RenegotiationBalanceUseCase,
     private readonly renegotiate: RenegotiateUseCase,
+    private readonly listInclusion: ListInclusionRequestsUseCase,
+    private readonly decideInclusionUc: DecideInclusionRequestsUseCase,
+    private readonly clientValidationStatusUc: ClientValidationStatusUseCase,
+    private readonly resendClientValidationUc: ResendClientValidationUseCase,
     private readonly cfg: ConfigService,
     @InjectDataSource() private readonly ds: DataSource,
   ) {}
@@ -92,7 +100,15 @@ export class NegotiationsController {
       },
       me.id,
     );
-    return { message: 'Negociação criada com sucesso', data: await this.queries.byId(neg.id) };
+    const cv = neg.clientValidation;
+    return {
+      message: neg.status === 'PENDING_APPROVAL'
+        ? 'Negociação criada; aguarda aprovação. Depois de aprovada, segue para o cliente validar.'
+        : cv?.delivery === 'QUEUED'
+          ? `Negociação criada. Enviámos ao cliente (${cv.sentTo}) o pedido de validação: só entra em vigor quando ele confirmar.`
+          : 'Negociação criada, à espera da validação do cliente. O cliente não pode receber o email (sem email ou opôs-se); um pagamento confirmado também conta como aceitação.',
+      data: { ...(await this.queries.byId(neg.id)), clientValidation: cv },
+    };
   }
 
   @Get()
@@ -186,8 +202,8 @@ export class NegotiationsController {
   @HttpCode(200)
   @ApiOperation({ summary: 'Aprovar (gestor de quem criou ou permissão negotiation_approve_permission; nunca quem criou)' })
   async approveOne(@CurrentUser() me: AuthenticatedUser, @Param('id', IdPipe) id: number) {
-    await this.approve.execute(me, id);
-    return { message: 'Negociação aprovada e em vigor' };
+    const sent = await this.approve.execute(me, id);
+    return { message: 'Negociação aprovada e enviada ao cliente para validação: entra em vigor quando ele confirmar', data: { clientValidation: sent } };
   }
 
   @VisibleTo('negotiation', fromParam('id'))
@@ -209,11 +225,53 @@ export class NegotiationsController {
   }
 
   @VisibleTo('negotiation', fromParam('id'))
+  @Get(':id/client-validation')
+  @RequirePermissions(P.NEGOTIATION_VIEW)
+  @ApiOperation({ summary: 'Validação pelo cliente: links enviados, estado do email, tentativas, decisão e envios restantes' })
+  async clientValidationStatus(@Param('id', IdPipe) id: number) {
+    return { data: await this.clientValidationStatusUc.execute(id) };
+  }
+
+  @VisibleTo('negotiation', fromParam('id'))
+  @Post(':id/client-validation/resend')
+  @HttpCode(200)
+  @Idempotent({ required: false })
+  @RequirePermissions(P.NEGOTIATION_CREATE)
+  @ApiOperation({ summary: 'Reenviar o pedido de validação ao cliente (novo link; o anterior deixa de valer; máx. 3 por dia)' })
+  async resendClientValidation(@CurrentUser() me: AuthenticatedUser, @Param('id', IdPipe) id: number) {
+    const data = await this.resendClientValidationUc.execute(id, me.id);
+    return {
+      message: data.delivery === 'QUEUED' ? `Novo pedido de validação enviado para ${data.sentTo}` : 'Não foi possível enviar: o cliente não tem email ou opôs-se a contactos por email',
+      data,
+    };
+  }
+
+  @VisibleTo('negotiation', fromParam('id'))
   @Get(':id/renegotiation-balance')
   @ApiOperation({ summary: 'Saldo para renegociar: capital em aberto + multa + juros, por prestação' })
   @RequirePermissions(P.NEGOTIATION_VIEW)
-  async renegotiationBalance(@Param('id', IdPipe) id: number) {
-    return { data: await this.balance.execute(id) };
+  async renegotiationBalance(@Param('id', IdPipe) id: number, @Query() q: RenegotiationBalanceQuery) {
+    return { data: await this.balance.execute(id, q.includeRequestIds ?? []) };
+  }
+
+  @VisibleTo('negotiation', fromParam('id'))
+  @Get(':id/inclusion-requests')
+  @RequirePermissions(P.NEGOTIATION_VIEW)
+  @ApiOperation({ summary: 'Facturas vencidas fora do acordo: pendentes de inclusão e histórico (decisões, inclusões, libertadas)' })
+  async inclusionRequests(@Param('id', IdPipe) id: number) {
+    return { data: await this.listInclusion.execute(id) };
+  }
+
+  @VisibleTo('negotiation', fromParam('id'))
+  @Post(':id/inclusion-requests/decision')
+  @HttpCode(200)
+  @Idempotent({ required: false })
+  @RequirePermissions(P.NEGOTIATION_CREATE)
+  @ApiOperation({ summary: 'Registar a resposta do cliente: ACCEPTED, DECLINED, NO_RESPONSE ou PENDING (reabrir). A inclusão faz-se depois em /renegotiate' })
+  async decideInclusion(@CurrentUser() me: AuthenticatedUser, @Param('id', IdPipe) id: number, @Body() d: DecideInclusionDto) {
+    const data = await this.decideInclusionUc.execute(id, { requestIds: d.requestIds, decision: d.decision, channel: d.channel, notes: d.notes }, me.id);
+    const msg = { ACCEPTED: 'Aceitação registada: pode incluir as facturas renegociando o acordo', DECLINED: 'Recusa registada: as facturas ficam fora do acordo', NO_RESPONSE: 'Registado sem resposta: as facturas ficam fora do acordo', PENDING: 'Pendência reaberta' }[d.decision];
+    return { message: msg, data };
   }
 
   @VisibleTo('negotiation', fromParam('id'))
@@ -236,6 +294,7 @@ export class NegotiationsController {
         isEqualInstallments: d.isParcelaIgual,
         totalInstallments: d.totalInstallments ?? null,
         notes: d.notes,
+        includeRequestIds: d.includeRequestIds,
         installments: d.installmentments?.map((p) => ({
           installmentNumber: p.installmentNumber,
           amount: p.installmentAmount,
@@ -247,7 +306,9 @@ export class NegotiationsController {
       me.id,
     );
     return {
-      message: r.status === 'PENDING_APPROVAL' ? 'Renegociação criada; aguarda aprovação' : 'Renegociação criada e em vigor',
+      message: r.status === 'PENDING_APPROVAL'
+        ? 'Proposta de renegociação criada; aguarda aprovação. O acordo actual mantém-se.'
+        : 'Proposta de renegociação enviada ao cliente. O acordo actual mantém-se até ele confirmar.',
       data: { ...r, negotiation: await this.queries.byId(r.id) },
     };
   }

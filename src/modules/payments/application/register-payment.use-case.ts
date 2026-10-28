@@ -66,8 +66,9 @@ export class RegisterPaymentUseCase {
       return await this.uow.run(async () => {
         const target = await this.payments.lockTarget(input.negotiationId, input.installmentId ?? null);
         if (!target) throw new NotFoundError('Negociação ou prestação não encontrada');
-        if (target.status !== 'ACTIVE') {
-          throw new BusinessRuleError(`Só se registam pagamentos em acordos em vigor (estado actual: ${target.status})`);
+        // à espera do cliente: o pagamento pode ser registado; quando for confirmado, conta como aceitação do acordo
+        if (target.status !== 'ACTIVE' && target.status !== 'PENDING_CLIENT') {
+          throw new BusinessRuleError(`Só se registam pagamentos em acordos em vigor ou à espera da validação do cliente (estado actual: ${target.status})`);
         }
         if (!target.isInstallment && target.installmentId) throw new ValidationError('Acordo à vista: não indique prestação');
         if (target.installmentId && !['PENDING', 'OVERDUE'].includes(target.installmentStatus ?? '')) {

@@ -5,7 +5,7 @@ import { JwtService } from '@nestjs/jwt';
 import { HttpException } from '@nestjs/common';
 import { BcryptPasswordHasher } from '@/infrastructure/security/bcrypt-password-hasher';
 import { requestFingerprint } from '@/infrastructure/idempotency/idempotency.interceptor';
-import { UnauthorizedError, ValidationError } from '@/shared/domain/errors';
+import { TenantBlockedError, UnauthorizedError, ValidationError } from '@/shared/domain/errors';
 import { LoginAttemptRepository, LoginLock } from '../domain/login-attempt.repository';
 import { LoginUseCase } from './auth.use-cases';
 
@@ -30,7 +30,7 @@ class MemoryAttempts extends LoginAttemptRepository {
 
 const cfg = { get: (k: string, d?: unknown) => ({ LOGIN_MAX_FAILURES: 3, LOGIN_LOCK_MINUTES: 10 } as Record<string, unknown>)[k] ?? d } as unknown as ConfigService;
 
-function login(opts: { hashOk: boolean; exists?: boolean }) {
+function login(opts: { hashOk: boolean; exists?: boolean; tenantStatus?: string }) {
   const attempts = new MemoryAttempts();
   const users = {
     findCredentialsByEmail: async () => (opts.exists === false ? null : { id: 1, email: 'a@b.ao', passwordHash: 'h', isActive: true, tokenVersion: 0 }),
@@ -44,8 +44,26 @@ function login(opts: { hashOk: boolean; exists?: boolean }) {
     { record: async () => undefined } as never,
     attempts,
     cfg,
+    fakeDb({ exists: opts.exists !== false, tenantStatus: opts.tenantStatus ?? 'ACTIVE' }) as never,
   );
   return { uc, attempts };
+}
+
+/** Base de dados mínima: a empresa sai do email (auth_find_login) e o resto corre numa transacção com a empresa. */
+function fakeDb(o: { exists: boolean; tenantStatus: string }) {
+  const settings: string[] = [];
+  const manager = {
+    query: async (sql: string, params?: unknown[]) => {
+      if (sql.includes('set_config')) return void settings.push(String(params?.[0]));
+      if (sql.includes('FROM tenants')) return [{ id: 7, name: 'Empresa A', status: o.tenantStatus, statusReason: null, trialEndAt: null }];
+      return [];
+    },
+  };
+  return {
+    settings,
+    query: async (sql: string) => (sql.includes('auth_find_login') && o.exists ? [{ userId: 1, tenantId: 7 }] : []),
+    transaction: (fn: (m: unknown) => Promise<unknown>) => fn(manager),
+  };
 }
 
 describe('Login: bloqueio contra credential stuffing', () => {
@@ -67,6 +85,24 @@ describe('Login: bloqueio contra credential stuffing', () => {
     await uc.execute('x@y.ao', 'p').catch(() => undefined);
     const e = await uc.execute('x@y.ao', 'p').catch((err) => err);
     expect((e as HttpException).getStatus()).toBe(429);
+  });
+
+  it('empresa suspensa: palavra-passe certa recebe 403 com a razão; a errada não fica a saber de nada', async () => {
+    const { uc } = login({ hashOk: true, tenantStatus: 'SUSPENDED' });
+    const e = await uc.execute('a@b.ao', 'ok').catch((err) => err);
+    expect(e).toBeInstanceOf(TenantBlockedError);
+    expect((e as Error).message).toMatch(/Empresa A está suspenso/);
+    const wrong = await login({ hashOk: false, tenantStatus: 'SUSPENDED' }).uc.execute('a@b.ao', 'x').catch((err) => err);
+    expect(wrong).toBeInstanceOf(UnauthorizedError);
+  });
+
+  it('o token leva a empresa do utilizador', async () => {
+    const issued: unknown[] = [];
+    const { uc } = login({ hashOk: true });
+    (uc as unknown as { tokens: { issue: (p: unknown) => Promise<unknown> } }).tokens = { issue: async (p) => (issued.push(p), { token: 't', expiresIn: '1h' }) };
+    const r = await uc.execute('a@b.ao', 'ok');
+    expect(issued[0]).toEqual({ sub: 1, tv: 0, tid: 7 });
+    expect(r.user.tenant).toEqual({ id: 7, name: 'Empresa A', status: 'ACTIVE', trialEndAt: null, paidUntil: null });
   });
 
   it('login correcto limpa as falhas', async () => {

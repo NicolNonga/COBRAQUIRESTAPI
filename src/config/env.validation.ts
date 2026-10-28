@@ -79,10 +79,42 @@ export const envValidationSchema = Joi.object({
   JOBS_EVERY_SECONDS: Joi.number().integer().min(1).max(59).optional(),
   CRON_NOTIFICATIONS_PURGE: Joi.string().default('30 3 * * *'),
   CRON_INVOICE_OVERDUE: Joi.string().default('*/5 * * * *'),
+  // geração de processos em lotes (um commit por lote): alvo 0,5–2 s por lote; ver o log "Processos de cobrança gerados"
+  PROCESS_GENERATION_BATCH_SIZE: Joi.number().integer().min(50).max(5000).default(500),
+  PROCESS_GENERATION_MAX_SECONDS: Joi.number().integer().min(10).max(3600).default(300),
+  PROCESS_GENERATION_PAUSE_MS: Joi.number().integer().min(0).max(1000).default(50),
+  // empresas tratadas em paralelo nos passos em lotes (cada uma ocupa 2 ligações do pool)
+  JOBS_TENANT_CONCURRENCY: Joi.number().integer().min(1).max(8).default(4),
+  // facturas fora do acordo: dias sem decisão do agente até avisar o gestor
+  INCLUSION_ESCALATION_DAYS: Joi.number().integer().min(1).max(60).default(3),
+  // validação dos acordos pelo cliente: dias para confirmar (nunca depois do primeiro pagamento)
+  NEGOTIATION_CLIENT_VALIDATION_DAYS: Joi.number().integer().min(1).max(60).default(7),
+  // endereço da página do cliente mostrado no email (por omissão: site do LINK_FORGET_PASSWORD + /acordo)
+  CLIENT_PORTAL_URL: Joi.string().uri({ allowRelative: false }).optional(),
   CRON_PROCESS_GENERATION: Joi.string().default('*/5 * * * *'),
   CRON_WALLET_ASSIGNMENT: Joi.string().default('*/5 * * * *'),
   CRON_TEMP_TRANSFER_RETURN: Joi.string().default('*/10 * * * *'),
   /** integração com o ERP: cifra das credenciais (64 hex). Opcional: sem ela a API sobe mas não grava credenciais */
   INTEGRATIONS_ENCRYPTION_KEY: Joi.string().hex().length(64).allow('').optional(),
   CRON_INTEGRATION_SYNC: Joi.string().default('*/5 * * * *'),
+
+  // ───────────── plataforma (equipa Cobraqui, /plataforma) ─────────────
+  /** papel da base para a área da plataforma (scripts/tenancy/db-roles.sql). Sem ele usa DB_USER (só serve se for o dono) */
+  DB_PLATFORM_USER: Joi.string().allow('').default(''),
+  DB_PLATFORM_PASSWORD: Joi.string().allow('').default(''),
+  /** segredo próprio para as sessões da plataforma; sem ele usa JWT_SECRET (o destinatário do token é sempre outro) */
+  PLATFORM_JWT_SECRET: Joi.string().min(32).allow('').default(''),
+  PLATFORM_JWT_EXPIRES_IN: Joi.string().default('8h'),
+  PLATFORM_JWT_AUDIENCE: Joi.string().default('cobraqui-platform'),
+  /** duração do período de teste proposta ao criar uma empresa (pode mudar-se em cada criação) */
+  PLATFORM_DEFAULT_TRIAL_DAYS: Joi.number().integer().min(1).max(365).default(30),
+  /** validade do link de convite para o primeiro administrador definir a palavra-passe */
+  PLATFORM_INVITE_TTL_HOURS: Joi.number().integer().min(1).max(720).default(72),
+  /** avisos de fim do teste/assinatura aos administradores da empresa (dias antes do fim) */
+  TENANT_NOTICE_DAYS: Joi.string().pattern(/^\d+(,\d+)*$/).default('7,3,1'),
+  CRON_TENANT_LIFECYCLE: Joi.string().default('5 * * * *'),
+  /** verificação em dois passos obrigatória para as contas da plataforma (recomendado em produção) */
+  PLATFORM_REQUIRE_2FA: Joi.boolean().default(false),
+  /** link do email "repor palavra-passe" da plataforma; por omissão o site do LINK_FORGET_PASSWORD + /plataforma/redefinir/ */
+  PLATFORM_RESET_LINK: Joi.string().allow('').default(''),
 });

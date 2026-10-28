@@ -10,8 +10,9 @@ import { applyCriteria } from '@/infrastructure/database/criteria/query-builder.
 import { Criteria } from '@/shared/domain/criteria';
 import { buildPage, Page } from '@/shared/domain/pagination';
 import { NewInvoice, overdueDays } from '../domain/invoice';
-import { EditableInvoice, Invoice, InvoiceChanges, InvoiceField, InvoicePdfCandidate, InvoiceQueries, InvoiceRepository } from '../domain/invoice.repository';
+import { EditableInvoice, Invoice, InvoiceChanges, InvoiceField, InvoicePdfCandidate, InvoiceQueries, InvoiceRepository, InvoiceWhereabouts } from '../domain/invoice.repository';
 import { InvoiceOrmEntity } from './invoice.orm-entity';
+import { luandaDate } from '@/shared/domain/luanda-date';
 
 /** Whitelist campo → coluna SQL. Só estes campos podem ser filtrados/ordenados. */
 const INVOICE_FIELDS = new CriteriaCompiler<InvoiceField>({
@@ -138,7 +139,7 @@ export class TypeOrmInvoiceRepository extends BaseTypeOrmRepository implements I
     return rows[0] ?? null;
   }
 
-  async search(criteria: Criteria<InvoiceField>): Promise<Page<Invoice & { overdueDays: number }>> {
+  async search(criteria: Criteria<InvoiceField>): Promise<Page<Invoice & InvoiceWhereabouts>> {
     // JOINs só N:1 → 1 query de dados + 1 count, sem N+1 e sem multiplicação de linhas
     const qb = this.repo(InvoiceOrmEntity)
       .createQueryBuilder('i')
@@ -151,9 +152,30 @@ export class TypeOrmInvoiceRepository extends BaseTypeOrmRepository implements I
       qb.andWhere(invoiceVisibleSql('i.id', 'i.created_by_id', criteria.scope, ':visUser'), { visUser: scopeValue(criteria.scope) });
     }
     const [rows, total] = await applyCriteria(qb, INVOICE_FIELDS, criteria, 'i.id').getManyAndCount();
-    const today = new Date().toISOString().slice(0, 10);
+    const today = luandaDate(new Date());
+    // processo e pendência fora do acordo das facturas da página: 1 query para todas (sem N+1)
+    const ids = rows.map((r) => r.id);
+    const where: Array<{ id: number; processId: number | null; negotiationId: number | null; status: string | null }> = ids.length
+      ? await this.manager.query(
+          `SELECT i.id,
+                  (SELECT pi.process_id FROM process_invoices pi WHERE pi.invoice_id = i.id) AS "processId",
+                  r.negotiation_id AS "negotiationId", r.status
+             FROM unnest($1::int[]) AS i(id)
+             LEFT JOIN invoice_inclusion_requests r
+               ON r.invoice_id = i.id AND r.status IN ('PENDING','ACCEPTED','DECLINED','NO_RESPONSE')`,
+          [ids],
+        )
+      : [];
+    const byId = new Map(where.map((w) => [w.id, w]));
     return buildPage(
-      rows.map((r) => Object.assign(r, { overdueDays: overdueDays(r.dueDate, today) })),
+      rows.map((r) => {
+        const w = byId.get(r.id);
+        return Object.assign(r, {
+          overdueDays: overdueDays(r.dueDate, today),
+          processId: w?.processId ?? null,
+          outsideAgreement: w?.negotiationId ? { negotiationId: w.negotiationId, status: w.status as string } : null,
+        });
+      }),
       total,
       { page: criteria.page, perPage: criteria.perPage },
     );

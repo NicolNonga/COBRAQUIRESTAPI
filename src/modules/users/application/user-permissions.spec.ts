@@ -5,7 +5,7 @@ import { UnitOfWork } from '@/shared/application/unit-of-work.port';
 import { ForbiddenError, ValidationError } from '@/shared/domain/errors';
 import { SetUserPermissionsUseCase } from './user-permissions.use-cases';
 
-const me = (permissions: string[], id = 1): AuthenticatedUser => ({ id, email: 'm@x.ao', roleId: 1, organizationId: 1, isManager: false, permissions });
+const me = (permissions: string[], id = 1): AuthenticatedUser => ({ id, email: 'm@x.ao', tenantId: 1, roleId: 1, organizationId: 1, isManager: false, permissions });
 
 function setup(roleSlugs: string[], granted: string[] = []) {
   const stored = { value: [...granted] };

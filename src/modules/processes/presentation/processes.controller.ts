@@ -20,6 +20,7 @@ class ProcessListQuery extends ListQueryDto {
   @Transform(({ value }) => (Array.isArray(value) ? value : String(value).split(',')).map((v: string) => v.trim().toUpperCase()))
   @IsIn(Object.values(ProcessStateCode), { each: true })
   state?: ProcessStateCode[];
+  @ApiPropertyOptional({ description: 'Um processo em concreto' }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) id?: number;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) debtorId?: number;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) assignedUserId?: number;
   @ApiPropertyOptional({ type: Boolean,  description: 'true = só processos sem responsável' }) @IsOptional() @toBool() @IsBoolean() unassigned?: boolean;
@@ -64,6 +65,7 @@ import { collectAllPages } from '@/shared/application/export-all';
 import { activeFilters, entityName, exportUserName, pdfResponse, rangeLabel, yesNo } from '@/shared/presentation/pdf-export';
 import { processesPdf } from '@/modules/reports/application/list-pdfs';
 import { fromBody, fromParam, VisibleTo } from '@/modules/auth/presentation/visible-to.decorator';
+import { NoTenantTransaction } from '@/infrastructure/database/tenant-transaction.interceptor';
 
 const STATE_LABEL: Record<string, string> = { REGISTERED: 'Registado', PENDING: 'Pendente', ASSIGNED: 'Atribuído', IN_PROGRESS: 'Em cobrança', FINISHED: 'Concluído', CANCELLED: 'Cancelado' };
 const CONTACT_LABEL: Record<string, string> = { attempted: 'Tentativa', answered: 'Atendido', negotiation_started: 'Negociação iniciada', no_answer: 'Sem resposta', failed: 'Falhou', pending: 'Pendente' };
@@ -82,12 +84,15 @@ export class ProcessesController {
     @InjectDataSource() private readonly ds: DataSource,
   ) {}
 
+  @NoTenantTransaction() // um commit por lote (a transacção do pedido juntava todos os lotes numa só)
   @Post('generate')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Gerar processos a partir de facturas vencidas (idempotente)' })
+  @ApiOperation({ summary: 'Gerar processos a partir de facturas vencidas, em lotes (idempotente). Se hasMore, o resto segue no job' })
   @RequirePermissions(P.PROCESS_ASSIGN)
   async generateNow() {
-    return { message: 'Processos gerados com sucesso', data: await this.generate.execute() };
+    // pedido HTTP: no máximo 25 s; o que faltar fica para a próxima execução do job (hasMore = true)
+    const data = await this.generate.execute({ maxDurationMs: 25_000 });
+    return { message: data.hasMore ? 'Processos gerados em parte; o resto segue na próxima execução automática' : 'Processos gerados com sucesso', data };
   }
 
   @Get()

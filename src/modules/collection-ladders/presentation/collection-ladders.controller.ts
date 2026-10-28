@@ -38,7 +38,7 @@ export class CollectionPolicyController {
       rules: rest.rules.map((x) => ({ ...x, maxFulfillmentDays: x.maxFulfillmentDays ?? null })),
     });
     const extra = r.suspended ? ` ${r.suspended} régua(s) deixaram de cumprir e foram suspensas.` : '';
-    return { message: `Régua master actualizada.${extra}`, ...r };
+    return { message: `Regras actualizadas.${extra}`, ...r };
   }
 }
 

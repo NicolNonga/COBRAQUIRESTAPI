@@ -21,10 +21,14 @@ export const requiresApproval = (discountRatePercent: Decimal.Value, s: Negotiat
 
 /** Transições permitidas — tudo o resto é rejeitado (máquina de estados explícita). */
 const TRANSITIONS: Record<NegotiationStatus, NegotiationStatus[]> = {
-  PENDING_APPROVAL: ['ACTIVE', 'REJECTED', 'CANCELLED'],
+  // aprovado internamente → segue para o cliente validar (nunca entra em vigor sem ele)
+  PENDING_APPROVAL: ['PENDING_CLIENT', 'REJECTED', 'CANCELLED'],
+  PENDING_CLIENT: ['ACTIVE', 'REJECTED_BY_CLIENT', 'EXPIRED', 'CANCELLED'],
   ACTIVE: ['COMPLETED', 'CANCELLED', 'BROKEN', 'RENEGOTIATED'],
   BROKEN: ['RENEGOTIATED'],
   REJECTED: [],
+  REJECTED_BY_CLIENT: [],
+  EXPIRED: [],
   CANCELLED: [],
   COMPLETED: [],
   RENEGOTIATED: [],

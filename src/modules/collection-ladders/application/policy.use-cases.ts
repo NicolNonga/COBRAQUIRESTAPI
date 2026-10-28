@@ -17,7 +17,7 @@ export class PolicyQueriesUseCase {
 
   async get() {
     const policy = await this.policies.get();
-    if (!policy) throw new NotFoundError('A régua master ainda não foi definida');
+    if (!policy) throw new NotFoundError('As regras ainda não foram definidas');
     return { ...policy, skeleton: skeletonSteps(policy) };
   }
 }
@@ -52,7 +52,7 @@ export class UpdatePolicyUseCase {
     return this.uow.run(async () => {
       const current = await this.policies.getForUpdate();
       if (current && current.version !== expectedVersion) {
-        throw new ConflictError(`A régua master foi alterada entretanto (versão actual ${current.version}). Recarregue e tente de novo.`);
+        throw new ConflictError(`As regras foram alteradas entretanto (versão actual ${current.version}). Recarregue e tente de novo.`);
       }
       const saved = await this.policies.save(input, me.id);
       const summary = (p: CollectionPolicy | PolicyInput | null) =>
@@ -92,8 +92,8 @@ export class UpdatePolicyUseCase {
           notify.push({
             userId,
             type: 'policy.ladder_suspended',
-            title: 'Régua suspensa: não cumpre a régua master',
-            message: `A régua «${l.name}» deixou de cumprir os limites da régua master e foi suspensa até ser corrigida. ${violations[0].message}`,
+            title: 'Plano suspenso: não cumpre as regras dos planos',
+            message: `O plano «${l.name}» deixou de cumprir as regras dos planos e foi suspenso até ser corrigido. ${violations[0].message}`,
             priority: 'high',
             data: { ladderId: l.id, violations: violations.length },
             actionUrl: `/ladders/${l.id}`,

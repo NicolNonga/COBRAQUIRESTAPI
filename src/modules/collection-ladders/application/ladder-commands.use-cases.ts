@@ -13,7 +13,7 @@ import { assertOwner } from './ladder-access';
 /** A régua master é obrigatória: sem ela não há critério para aceitar réguas. */
 export const requirePolicy = async (policies: PolicyRepository): Promise<CollectionPolicy> => {
   const policy = await policies.get();
-  if (!policy) throw new BusinessRuleError('A régua master ainda não foi definida. Peça ao administrador para a configurar antes de criar réguas.');
+  if (!policy) throw new BusinessRuleError('As regras dos planos ainda não foram definidas. Peça ao administrador para as configurar antes de criar réguas.');
   return policy;
 };
 
@@ -87,7 +87,7 @@ export class SetLadderActiveUseCase {
         const violations = checkLadder(policy, current?.steps ?? []);
         if (violations.length) {
           await this.ladders.setCompliance(id, false, violations, policy.version);
-          throw new BusinessRuleError(`Não pode activar: a régua não cumpre a régua master (${violations[0].message}). Corrija-a e tente de novo.`, { violations });
+          throw new BusinessRuleError(`Não pode activar: o plano não cumpre as regras dos planos (${violations[0].message}). Corrija-a e tente de novo.`, { violations });
         }
         await this.ladders.setCompliance(id, true, null, policy.version);
         await this.ladders.deactivateOthers(me.id, id);

@@ -16,6 +16,7 @@ import { catchError, mergeMap } from 'rxjs/operators';
 import { DataSource } from 'typeorm';
 import { IDEMPOTENT_KEY } from './idempotent.decorator';
 import { IdempotencyKeyOrmEntity } from './idempotency-key.orm-entity';
+import { currentManager } from '@/infrastructure/database/transaction-context';
 
 const KEY_PATTERN = /^[A-Za-z0-9_\-:.]{8,100}$/;
 
@@ -50,7 +51,8 @@ export class IdempotencyInterceptor implements NestInterceptor {
 
     const scope = `${req.user?.id ?? 'anon'}:${req.method}:${req.route?.path ?? req.path}`;
     const requestHash = requestFingerprint(req);
-    const repo = this.dataSource.getRepository(IdempotencyKeyOrmEntity);
+    // na transacção do pedido: a chave fica na empresa (RLS) e desaparece se o pedido falhar
+    const repo = currentManager(this.dataSource).getRepository(IdempotencyKeyOrmEntity);
 
     // INSERT ... ON CONFLICT DO NOTHING: atómico — só UM pedido concorrente "ganha" a chave.
     const inserted = await repo

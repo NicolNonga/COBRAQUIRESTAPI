@@ -73,7 +73,7 @@ export const channelAllowed = (allowed: readonly string[], channel: string | nul
 
 /** Valida (e normaliza) a própria política antes de a gravar. */
 export const validatePolicy = (p: PolicyInput): PolicyInput => {
-  if (!p.name?.trim()) throw new ValidationError('A régua master precisa de um nome');
+  if (!p.name?.trim()) throw new ValidationError('As regras precisam de um nome');
   if (!inRange(p.graceDays, 0, POLICY_LIMITS.maxGrace)) throw new ValidationError(`Dias de tolerância: 0 a ${POLICY_LIMITS.maxGrace}`);
   if (!inRange(p.maxCollectionDays, 1, POLICY_LIMITS.maxDay)) throw new ValidationError(`Duração máxima da cobrança: 1 a ${POLICY_LIMITS.maxDay} dias`);
   if (!inRange(p.maxSteps, 1, POLICY_LIMITS.maxSteps)) throw new ValidationError(`Máximo de passos: 1 a ${POLICY_LIMITS.maxSteps}`);
@@ -109,7 +109,7 @@ export const validatePolicy = (p: PolicyInput): PolicyInput => {
 export const checkLadder = (policy: CollectionPolicy, steps: StepToCheck[]): PolicyViolation[] => {
   const out: PolicyViolation[] = [];
   if (steps.length > policy.maxSteps) {
-    out.push({ code: 'TOO_MANY_STEPS', message: `A régua tem ${steps.length} passos; a régua master permite no máximo ${policy.maxSteps}.` });
+    out.push({ code: 'TOO_MANY_STEPS', message: `O plano tem ${steps.length} tarefas; as regras dos planos permitem no máximo ${policy.maxSteps}.` });
   }
   const rules = new Map(policy.rules.map((r) => [r.actionType as string, r]));
   const sorted = [...steps].sort((a, b) => a.dayOffset - b.dayOffset);
@@ -121,7 +121,7 @@ export const checkLadder = (policy: CollectionPolicy, steps: StepToCheck[]): Pol
     }
     const rule = rules.get(s.actionType);
     if (!rule) {
-      out.push({ code: 'ACTION_NOT_ALLOWED', dayOffset: d, message: `Dia ${d}: o tipo "${actionLabel(s.actionType)}" não é permitido pela régua master.` });
+      out.push({ code: 'ACTION_NOT_ALLOWED', dayOffset: d, message: `Dia ${d}: o tipo "${actionLabel(s.actionType)}" não é permitido pelas regras dos planos.` });
     } else {
       if (d < rule.minDay || d > rule.maxDay) {
         out.push({ code: 'DAY_OUT_OF_WINDOW', dayOffset: d, message: `Dia ${d}: "${actionLabel(s.actionType)}" só pode ocorrer entre o dia ${rule.minDay} e o dia ${rule.maxDay}.` });
@@ -135,7 +135,7 @@ export const checkLadder = (policy: CollectionPolicy, steps: StepToCheck[]): Pol
       }
     }
     if (!channelAllowed(policy.allowedDebtorChannels, s.debtorChannel)) {
-      out.push({ code: 'CHANNEL_NOT_ALLOWED', dayOffset: d, message: `Dia ${d}: o canal ${s.debtorChannel} ao devedor não é permitido pela régua master.` });
+      out.push({ code: 'CHANNEL_NOT_ALLOWED', dayOffset: d, message: `Dia ${d}: o canal ${s.debtorChannel} ao devedor não é permitido pelas regras dos planos.` });
     }
   }
 
@@ -167,7 +167,7 @@ export const assertLadderCompliant = (policy: CollectionPolicy, steps: StepToChe
   const violations = checkLadder(policy, steps);
   if (violations.length) {
     throw new BusinessRuleError(
-      `A régua não cumpre a régua master (${violations.length} ${violations.length === 1 ? 'problema' : 'problemas'}): ${violations[0].message}`,
+      `O plano não cumpre as regras dos planos (${violations.length} ${violations.length === 1 ? 'problema' : 'problemas'}): ${violations[0].message}`,
       { violations },
     );
   }

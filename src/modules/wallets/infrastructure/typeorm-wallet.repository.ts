@@ -15,7 +15,7 @@ export class TypeOrmWalletRepository extends BaseTypeOrmRepository implements Wa
   async add(userId: number, debtorId: number): Promise<boolean> {
     const rows: unknown[] = await this.manager.query(
       `INSERT INTO user_wallets (user_id, debtor_id) VALUES ($1, $2)
-       ON CONFLICT (debtor_id) DO NOTHING RETURNING id`,
+       ON CONFLICT (tenant_id, debtor_id) DO NOTHING RETURNING id`,
       [userId, debtorId],
     );
     return rows.length > 0;
@@ -42,7 +42,7 @@ export class TypeOrmWalletRepository extends BaseTypeOrmRepository implements Wa
        ), up AS (
          INSERT INTO user_wallets (user_id, debtor_id)
          SELECT $1, d FROM unnest($2::int[]) AS d
-         ON CONFLICT (debtor_id) DO UPDATE SET user_id = EXCLUDED.user_id, updated_at = now()
+         ON CONFLICT (tenant_id, debtor_id) DO UPDATE SET user_id = EXCLUDED.user_id, updated_at = now()
            WHERE user_wallets.user_id <> EXCLUDED.user_id
          RETURNING debtor_id
        )

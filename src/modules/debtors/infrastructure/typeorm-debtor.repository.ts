@@ -85,7 +85,7 @@ export class TypeOrmDebtorRepository extends BaseTypeOrmRepository implements De
       await this.manager.query(
         `INSERT INTO debtor_contact_persons (debtor_id, name, email, contact, position)
          VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (debtor_id) DO UPDATE SET name = EXCLUDED.name, email = EXCLUDED.email,
+         ON CONFLICT (tenant_id, debtor_id) DO UPDATE SET name = EXCLUDED.name, email = EXCLUDED.email,
            contact = EXCLUDED.contact, position = EXCLUDED.position, updated_at = now()`,
         [id, contact.name, contact.email, contact.contact, contact.position],
       );
@@ -166,7 +166,7 @@ export class TypeOrmDebtorRepository extends BaseTypeOrmRepository implements De
    * Dívida de um devedor numa única passagem pelas facturas:
    * em aberto = tudo o que não está liquidado nem anulado (usa ix_invoices_debtor).
    */
-  async debtSummary(debtorId: number): Promise<DebtorDebtSummary> {
+  async debtSummary(debtorId: number): Promise<DebtorDebtSummary | null> {
     const [r] = await this.manager.query(
       `SELECT coalesce(sum(i.amount) FILTER (WHERE s.code NOT IN ('PAID', 'CANCELLED')), 0)::numeric(18,2)::text AS "totalDebt",
               coalesce(sum(i.amount) FILTER (WHERE s.code = 'OVERDUE'), 0)::numeric(18,2)::text                  AS "overdueDebt",
@@ -174,9 +174,10 @@ export class TypeOrmDebtorRepository extends BaseTypeOrmRepository implements De
               count(*) FILTER (WHERE s.code NOT IN ('PAID', 'CANCELLED'))::int                                   AS "openInvoices",
               count(*) FILTER (WHERE s.code = 'OVERDUE')::int                                                    AS "overdueInvoices"
          FROM invoices i JOIN invoice_states s ON s.id = i.invoice_state_id
-        WHERE i.debtor_id = $1`,
+        WHERE i.debtor_id = $1
+       HAVING EXISTS (SELECT 1 FROM debtors d WHERE d.id = $1)`,
       [debtorId],
     );
-    return r;
+    return r ?? null;
   }
 }

@@ -41,3 +41,27 @@ export async function syncPermissionCatalog(query: Query): Promise<{ created: st
   );
   return { created };
 }
+
+/**
+ * Perfis de uma empresa nova: dá a cada perfil por omissão as permissões do catálogo que lhe cabem e ao super-admin
+ * todas. Não mexe na tabela global `permissions` (corre com o papel da plataforma, que só a pode ler).
+ */
+export async function grantDefaultPermissions(query: Query): Promise<void> {
+  const pairs = PERMISSION_CATALOG.flatMap((d) => (d.defaultRoles ?? []).map((role) => [d.slug, role] as const));
+  await query(
+    `INSERT INTO role_permissions (role_id, permission_id)
+     SELECT r.id, p.id
+       FROM unnest($1::text[], $2::text[]) AS x(perm, role)
+       JOIN permissions p ON p.slug = x.perm AND p.is_active
+       JOIN roles r ON r.slug = x.role
+     ON CONFLICT DO NOTHING`,
+    [pairs.map((p) => p[0]), pairs.map((p) => p[1])],
+  );
+  await query(
+    `INSERT INTO role_permissions (role_id, permission_id)
+     SELECT r.id, p.id FROM roles r CROSS JOIN permissions p
+      WHERE r.slug = $1 AND p.is_active
+     ON CONFLICT DO NOTHING`,
+    [SUPER_ADMIN_ROLE],
+  );
+}

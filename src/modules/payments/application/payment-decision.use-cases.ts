@@ -8,11 +8,14 @@ import { AuditTrail } from '@/shared/application/audit-trail.port';
 import { AuthenticatedUser } from '@/shared/application/authenticated-user';
 import { Clock } from '@/shared/application/clock.port';
 import { UnitOfWork } from '@/shared/application/unit-of-work.port';
-import { BusinessRuleError, ConflictError, NotFoundError } from '@/shared/domain/errors';
+import { BusinessRuleError, ConflictError, ForbiddenError, NotFoundError } from '@/shared/domain/errors';
 import { Money } from '@/shared/domain/money';
 import { PaymentPolicy, PaymentStatus } from '../domain/payment';
 import { DebtorCreditRepository, Payment, PaymentRepository, PaymentSettlementRepository } from '../domain/payment.repository';
 import { PaymentAuthority } from './payment-authority';
+import { ClientAcceptance } from '@/shared/application/client-acceptance.port';
+import { FileStorage } from '@/shared/application/file-storage.port';
+import { UserRepository } from '@/modules/users/domain/user.repository';
 
 /**
  * Carrega o pagamento respeitando a ordem de locks do módulo: acordo → pagamento → prestações.
@@ -61,6 +64,7 @@ export class ConfirmPaymentUseCase {
     private readonly notifications: NotificationPublisher,
     private readonly uow: UnitOfWork,
     private readonly audit: AuditTrail,
+    private readonly clientAcceptance: ClientAcceptance,
   ) {}
 
   async execute(me: AuthenticatedUser, id: string): Promise<ConfirmationResult> {
@@ -68,6 +72,8 @@ export class ConfirmPaymentUseCase {
     return this.uow.run(async () => {
       const { payment: p, negotiation } = await lockPayment(this.payments, id, 'PENDING');
       await this.authority.assertCanDecide(me, p.registeredById, 'confirmar');
+      // acordo à espera do cliente: pagar é aceitar. Entra em vigor (e, na renegociação, substitui o anterior) antes de alocar.
+      if (negotiation.status === 'PENDING_CLIENT') await this.clientAcceptance.acceptByPayment(negotiation.id, me.id);
 
       const buckets = await this.settlement.openBuckets(negotiation.id, negotiation.isInstallment, p.installmentId);
       const { allocations, credit } = PaymentPolicy.allocate(p.amountBase, buckets);
@@ -175,6 +181,80 @@ export class CancelPaymentUseCase {
         actionUrl: `/payments/${id}`,
       });
       await this.audit.record({ action: 'PAYMENT_CANCELLED', entity: 'payment', entityId: id, payload: { reason, amountBase: p.amountBase } });
+    });
+  }
+}
+
+const NOT_DELETABLE: Record<string, string> = {
+  CONFIRMED: 'já foi confirmado e abateu a dívida. Se estiver errado, peça o estorno',
+  CANCELLED: 'já foi anulado e fica no histórico',
+  REVERSED: 'foi estornado e fica no histórico',
+};
+
+/**
+ * Eliminar um pagamento PENDENTE registado por engano (valor, comprovativo ou acordo errados).
+ *  - só quem o registou, e só enquanto está pendente: ainda não abateu nada (sem alocações, crédito nem conta-corrente);
+ *  - depois de confirmado não se elimina: só estorno. A BD também o recusa (trg_payments_delete_guard);
+ *  - a linha é apagada e o comprovativo removido depois do commit; a auditoria guarda os dados e o motivo;
+ *  - o gestor (que recebeu o pedido de confirmação) é avisado.
+ * Para rejeitar o pagamento de outra pessoa, o gestor/financeiro usa "Anular" (fica no histórico).
+ */
+@Injectable()
+export class DeletePaymentUseCase {
+  constructor(
+    private readonly payments: PaymentRepository,
+    private readonly users: UserRepository,
+    private readonly storage: FileStorage,
+    private readonly notifications: NotificationPublisher,
+    private readonly uow: UnitOfWork,
+    private readonly audit: AuditTrail,
+  ) {}
+
+  execute(me: AuthenticatedUser, id: string, reason: string): Promise<void> {
+    return this.uow.run(async () => {
+      const head = await this.payments.findById(id);
+      if (!head) throw new NotFoundError('Pagamento não encontrado');
+      if (head.status !== 'PENDING') throw new BusinessRuleError(`Não é possível eliminar: o pagamento ${NOT_DELETABLE[head.status] ?? `está ${head.status}`}.`);
+      if (head.registeredById !== me.id) {
+        throw new ForbiddenError('Só quem registou o pagamento o pode eliminar. Para rejeitar o pagamento de outra pessoa, use "Anular".');
+      }
+      const { payment: p } = await lockPayment(this.payments, id, 'PENDING');
+      if (!(await this.payments.deletePending(id, p.version))) throw new ConflictError('O pagamento foi alterado em simultâneo');
+      this.uow.afterCommit(() => this.storage.remove(p.proofPath));
+
+      const managerId = await this.users.managerOf(me.id);
+      if (managerId && managerId !== me.id) {
+        await this.notifications.publish({
+          userId: managerId,
+          type: 'payment.deleted',
+          title: 'Pagamento eliminado',
+          message: `O pagamento #${id} (${p.amount}${p.reference ? `, ref. ${p.reference}` : ''}) na negociação #${p.negotiationId}, que aguardava confirmação, foi eliminado por quem o registou: ${reason}`,
+          data: { paymentId: id, negotiationId: p.negotiationId, reason },
+          priority: 'medium',
+          actionUrl: `/negotiations/${p.negotiationId}`,
+        });
+      }
+      await this.audit.record({
+        action: 'PAYMENT_DELETED',
+        entity: 'payment',
+        entityId: id,
+        payload: {
+          reason,
+          negotiationId: p.negotiationId,
+          installmentId: p.installmentId,
+          debtorId: p.debtorId,
+          receiver: p.receiver,
+          amount: p.amount,
+          currencyId: p.currencyId,
+          exchangeRate: p.exchangeRate,
+          amountBase: p.amountBase,
+          paymentMethodId: p.paymentMethodId,
+          reference: p.reference,
+          paidOn: p.paidOn,
+          notes: p.notes,
+          registeredAt: p.createdAt,
+        },
+      });
     });
   }
 }

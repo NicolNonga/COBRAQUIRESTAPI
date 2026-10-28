@@ -2,7 +2,7 @@ export type TxIsolation = 'READ COMMITTED' | 'REPEATABLE READ' | 'SERIALIZABLE';
 
 export interface TxOptions {
   isolation?: TxIsolation;
-  /** nº de tentativas em caso de falha de serialização / deadlock (40001 / 40P01) */
+  /** nº de novas tentativas em erros transitórios: serialização, deadlock, lock_timeout (40001 / 40P01 / 55P03) */
   retries?: number;
 }
 

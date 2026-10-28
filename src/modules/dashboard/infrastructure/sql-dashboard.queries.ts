@@ -50,7 +50,7 @@ const factsCte = (scope: { procAgent: string; payAgent: string }) => `
                                        WHERE al.negotiation_id = n.id AND al.reversed_at IS NULL), 0) AS remaining
       FROM proc
       JOIN negotiation_processes np ON np.process_id = proc.id AND np.is_active
-      JOIN negotiations n ON n.id = np.negotiation_id AND n.status IN ('ACTIVE','PENDING_APPROVAL')
+      JOIN negotiations n ON n.id = np.negotiation_id AND n.status IN ('ACTIVE','PENDING_APPROVAL','PENDING_CLIENT')
      WHERE proc.closed_at IS NULL
      ORDER BY np.process_id, n.id DESC
   ), pay AS (

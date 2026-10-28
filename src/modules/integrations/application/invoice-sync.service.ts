@@ -56,9 +56,9 @@ export class InvoiceSyncService {
 
   /** clientes que vão ser precisos para criar devedores (lidos ANTES da transacção da página) */
   async prefetchCustomers(ctx: SyncContext, items: ExternalInvoice[]): Promise<void> {
-    const invoiceRefs = await this.refs.byExternalIds('INVOICE', items.map((i) => i.externalId));
+    const invoiceRefs = await this.uow.run(() => this.refs.byExternalIds('INVOICE', items.map((i) => i.externalId)));
     const wanted = [...new Set(items.filter((i) => !invoiceRefs.has(i.externalId) && (i.status === 'OPEN' || i.status === 'PARTIAL')).map((i) => i.customerExternalId))];
-    const debtorRefs = await this.refs.byExternalIds('DEBTOR', wanted);
+    const debtorRefs = await this.uow.run(() => this.refs.byExternalIds('DEBTOR', wanted));
     const missing = wanted.filter((c) => !debtorRefs.has(c) && !ctx.customers.has(c));
     for (let i = 0; i < missing.length; i += 200) {
       for (const c of await ctx.connector.customersByIds(missing.slice(i, i + 200))) ctx.customers.set(c.externalId, c);

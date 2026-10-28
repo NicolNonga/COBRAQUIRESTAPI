@@ -27,6 +27,7 @@ export class TypeOrmOutbox extends BaseTypeOrmRepository implements Outbox {
       this.logger.warn({ types: messages.map((m) => m.type) }, 'enqueue fora de transacção — use UnitOfWork.run()');
     }
     const requestId = RequestContext.get()?.requestId ?? null;
+    const tenantId = RequestContext.get()?.tenantId ?? null;
     const rows = messages.map((m) => ({
       id: randomUUID(),
       type: m.type,
@@ -37,6 +38,7 @@ export class TypeOrmOutbox extends BaseTypeOrmRepository implements Outbox {
       availableAt: m.availableAt ?? new Date(),
       status: 'PENDING' as const,
       requestId,
+      tenantId,
     }));
     // ON CONFLICT DO NOTHING (dedup_key): re-execuções/retries do produtor não duplicam eventos
     const r = await this.repo(OutboxMessageOrmEntity).createQueryBuilder().insert().values(rows).orIgnore().returning(['id']).execute();

@@ -102,6 +102,8 @@ export abstract class PaymentRepository {
   abstract findForUpdate(id: string): Promise<Payment | null>;
   abstract markConfirmed(id: string, version: number, byUserId: number, snap: ConfirmationSnapshot): Promise<boolean>;
   abstract markCancelled(id: string, version: number, byUserId: number, reason: string): Promise<boolean>;
+  /** apaga um pagamento PENDENTE (versão igual); devolve false se mudou entretanto. A BD recusa apagar outros estados. */
+  abstract deletePending(id: string, version: number): Promise<boolean>;
   abstract markReversed(id: string, version: number, byUserId: number, reason: string): Promise<boolean>;
   abstract search(criteria: Criteria<PaymentField>): Promise<Page<Payment>>;
   abstract allocationsOf(paymentId: string): Promise<PaymentAllocationView[]>;

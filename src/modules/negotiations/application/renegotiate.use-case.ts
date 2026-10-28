@@ -16,9 +16,15 @@ import {
 } from '../domain/negotiation-lifecycle';
 import { Negotiation, NegotiationRepository } from '../domain/negotiation.repository';
 import { ApprovalRequestNotifier } from './approval-request.notifier';
+import { IncludedInvoice, InclusionValidator } from './inclusion-requests.use-cases';
+import { ClientValidationService } from './client-validation.service';
+import { ClientValidationRepository } from '../domain/client-validation.repository';
 import { luandaToday } from './negotiation-lifecycle.use-cases';
 
-export type RenegotiationInput = Omit<NegotiationInput, 'debtAmount' | 'processIds'>;
+export type RenegotiationInput = Omit<NegotiationInput, 'debtAmount' | 'processIds'> & {
+  /** pendências de inclusão aceites pelo cliente: as facturas entram no novo acordo (saldo = saldo actual + facturas) */
+  includeRequestIds?: number[];
+};
 
 @Injectable()
 export class RenegotiationBalanceUseCase {
@@ -28,6 +34,7 @@ export class RenegotiationBalanceUseCase {
     private readonly clock: Clock,
     @Inject(NEGOTIATION_SETTINGS) private readonly settings: NegotiationSettings,
     private readonly uow: UnitOfWork,
+    private readonly inclusion: InclusionValidator,
   ) {}
 
   /**
@@ -35,12 +42,22 @@ export class RenegotiationBalanceUseCase {
    * Leitura numa transacção: o findForUpdate usa lock de linha e o TypeORM exige transacção aberta
    * (sem ela dava 500 "An open transaction is required for pessimistic lock").
    */
-  execute(id: number): Promise<RenegotiationBalance & { negotiationId: number; status: string }> {
+  /** Com `includeRequestIds`: valida as pendências (como na inclusão) e soma as facturas ao saldo. */
+  execute(id: number, includeRequestIds: number[] = []): Promise<RenegotiationBalance & { negotiationId: number; status: string; includedInvoices: IncludedInvoice[]; includedTotal: string; totalWithIncluded: string }> {
     return this.uow.run(async () => {
       const neg = await this.repo.findForUpdate(id);
       if (!neg) throw new NotFoundError('Negociação não encontrada');
       assertTransition(neg.status, 'RENEGOTIATED');
-      return { negotiationId: id, status: neg.status, ...(await this.compute(neg)) };
+      const bal = await this.compute(neg);
+      const inc = await this.inclusion.validate(id, includeRequestIds);
+      return {
+        negotiationId: id,
+        status: neg.status,
+        ...bal,
+        includedInvoices: inc.invoices,
+        includedTotal: inc.total,
+        totalWithIncluded: Money.of(bal.total).plus(inc.total).toString(),
+      };
     });
   }
 
@@ -57,8 +74,8 @@ export class RenegotiationBalanceUseCase {
  *  1. bloqueia o acordo anterior (FOR UPDATE) — tem de estar ACTIVE ou BROKEN;
  *  2. calcula no servidor o saldo de abertura ("inclui tudo") — o cliente não o pode forjar;
  *  3. valida a nova proposta com as mesmas regras de uma negociação normal;
- *  4. anterior → RENEGOTIATED (prestações em aberto canceladas, processos libertados);
- *  5. novo acordo com previous_negotiation_id e os mesmos processos; aprovação só acima do limite.
+ *  4. novo acordo (proposta) com previous_negotiation_id e os mesmos processos; aprovação só acima do limite;
+ *  5. o cliente valida (email com link): só então o anterior passa a RENEGOTIATED. Até lá continua em vigor.
  * Dois pedidos simultâneos: o segundo espera o lock e falha (já RENEGOTIATED); o índice único
  * em previous_negotiation_id é a última barreira.
  */
@@ -73,9 +90,12 @@ export class RenegotiateUseCase {
     private readonly uow: UnitOfWork,
     private readonly audit: AuditTrail,
     @Inject(NEGOTIATION_SETTINGS) private readonly settings: NegotiationSettings,
+    private readonly inclusion: InclusionValidator,
+    private readonly clientValidation: ClientValidationService,
+    private readonly clientRepo: ClientValidationRepository,
   ) {}
 
-  execute(previousId: number, input: RenegotiationInput, userId: number) {
+  execute(previousId: number, { includeRequestIds = [], ...input }: RenegotiationInput, userId: number) {
     return this.uow.run(async () => {
       const prev = await this.repo.findForUpdate(previousId);
       if (!prev) throw new NotFoundError('Negociação não encontrada');
@@ -86,22 +106,41 @@ export class RenegotiateUseCase {
       }
 
       const bal = await this.balance.compute(prev);
+      // inclusão de facturas aceites pelo cliente: validação final com as linhas bloqueadas (só com o acordo ACTIVE)
+      if (includeRequestIds.length && prev.status !== 'ACTIVE') {
+        throw new BusinessRuleError('Só é possível incluir facturas num acordo activo');
+      }
+      const inc = await this.inclusion.validate(previousId, includeRequestIds);
       const processIds = await this.repo.processIdsOf(previousId);
-      const full: NegotiationInput = { ...input, debtAmount: bal.total, processIds };
+      const debtAmount = Money.of(bal.total).plus(inc.total).toString();
+      const full: NegotiationInput = { ...input, debtAmount, processIds };
       this.policy.validate(full, luandaToday(this.clock)); // desconto/total validados sobre o NOVO saldo
 
-      if (!(await this.repo.markRenegotiated(previousId, prev.version))) throw new ConflictError('O acordo foi alterado em simultâneo');
+      // O acordo anterior continua em vigor até o cliente confirmar esta proposta: a troca (anterior → RENEGOTIATED,
+      // processos e facturas incluídas → este) é feita na confirmação (ClientValidationService.activate).
       const pending = requiresApproval(input.discountRate, this.settings);
-      const neg = await this.repo.create(full, userId, { status: pending ? 'PENDING_APPROVAL' : 'ACTIVE', previousNegotiationId: previousId });
+      const neg = await this.repo.create(full, userId, {
+        status: pending ? 'PENDING_APPROVAL' : 'PENDING_CLIENT',
+        previousNegotiationId: previousId,
+        // anterior quebrado: os processos já estão livres e ficam reservados a esta proposta
+        processesActive: prev.status !== 'ACTIVE',
+        clientValidationExpiresAt: pending ? null : this.clientValidation.expiryFromInput(full),
+      });
       if (pending) await this.approvalNotifier.notify(neg.id, userId, input.discountRate, previousId);
+      // facturas aceites pelo cliente: ficam reservadas a esta proposta; só entram no processo quando o cliente confirmar
+      await this.clientRepo.reserveInclusion(inc.invoices.map((i) => i.requestId), neg.id);
+      const clientValidation = pending ? null : await this.clientValidation.start(neg.id, userId);
 
       await this.audit.record({
         action: 'NEGOTIATION_RENEGOTIATED',
         entity: 'negotiation',
         entityId: neg.id,
-        payload: { previousId, previousStatus: prev.status, openingBalance: bal, newStatus: neg.status, finalAmount: neg.finalAmount },
+        payload: {
+          previousId, previousStatus: prev.status, openingBalance: bal, newStatus: neg.status, finalAmount: neg.finalAmount,
+          includedInvoices: inc.invoices, includedTotal: inc.total, debtAmount,
+        },
       });
-      return { id: neg.id, status: neg.status, openingBalance: bal };
+      return { id: neg.id, status: neg.status, openingBalance: bal, includedInvoices: inc.invoices, debtAmount, clientValidation };
     });
   }
 }

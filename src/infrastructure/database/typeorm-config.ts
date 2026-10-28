@@ -36,3 +36,24 @@ export const buildDataSourceOptions = (cfg: Pick<ConfigService, 'get'>): DataSou
     application_name: cfg.get<string>('APP_NAME') ?? 'cobra-aqui-api',
   },
 });
+
+/** Nome da ligação da plataforma (`@InjectDataSource(PLATFORM_DS)`). */
+export const PLATFORM_DS = 'platform';
+
+/**
+ * Ligação da área da plataforma: papel DB_PLATFORM_USER (cobraqui_platform), sem entidades (só SQL), pool pequeno.
+ * Sem DB_PLATFORM_USER usa as credenciais da API (só funciona se esse papel for o dono, em desenvolvimento).
+ */
+export const buildPlatformDataSourceOptions = (cfg: Pick<ConfigService, 'get'>): DataSourceOptions => {
+  const base = buildDataSourceOptions(cfg) as DataSourceOptions & { extra: Record<string, unknown> };
+  const own = String(cfg.get('DB_PLATFORM_USER') ?? '').trim();
+  return {
+    ...base,
+    name: PLATFORM_DS,
+    username: own || cfg.get<string>('DB_USER'),
+    password: own ? cfg.get<string>('DB_PLATFORM_PASSWORD') : cfg.get<string>('DB_PASSWORD'),
+    entities: [],
+    migrations: [],
+    extra: { ...base.extra, max: 5, application_name: `${cfg.get<string>('APP_NAME') ?? 'cobra-aqui-api'}-platform` },
+  } as DataSourceOptions;
+};

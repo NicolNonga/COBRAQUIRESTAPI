@@ -2,15 +2,16 @@ import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { ContactRestriction, ContactRestrictions, MessageChannel, RestrictionSource } from '@/shared/application/contact-restrictions.port';
-import { txStorage } from './transaction-context';
+import { tenantQuery } from './transaction-context';
 
 @Injectable()
 export class TypeOrmContactRestrictions extends ContactRestrictions {
   constructor(@InjectDataSource() private readonly ds: DataSource) {
     super();
   }
+  /** na transacção corrente, ou numa curta com a empresa do contexto (o envio da fila corre fora de pedidos) */
   private get db() {
-    return txStorage.getStore()?.manager ?? this.ds;
+    return { query: (sql: string, params?: unknown[]) => tenantQuery(this.ds, sql, params) };
   }
 
   async blocked(debtorIds: number[]): Promise<Map<number, Set<MessageChannel>>> {
@@ -41,7 +42,7 @@ export class TypeOrmContactRestrictions extends ContactRestrictions {
   async add(i: { debtorId: number; channel: MessageChannel | 'ALL'; source: RestrictionSource; reason: string; userId: number }): Promise<number | null> {
     const rows: Array<{ id: number }> = await this.db.query(
       `INSERT INTO debtor_contact_restrictions (debtor_id, channel, source, reason, created_by_id) VALUES ($1,$2,$3,$4,$5)
-       ON CONFLICT (debtor_id, channel) WHERE lifted_at IS NULL DO NOTHING RETURNING id`,
+       ON CONFLICT (tenant_id, debtor_id, channel) WHERE lifted_at IS NULL DO NOTHING RETURNING id`,
       [i.debtorId, i.channel, i.source, i.reason, i.userId],
     );
     return rows[0]?.id ?? null;

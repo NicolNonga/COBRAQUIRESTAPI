@@ -1,11 +1,12 @@
 import { Module } from '@nestjs/common';
+import { NegotiationsModule } from '../negotiations/negotiations.module';
 import { ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { CreditorAccountsModule } from '../creditor-accounts/creditor-accounts.module';
 import { UsersModule } from '../users/users.module';
 import { PaymentAuthority } from './application/payment-authority';
 import { CurrenciesAdminUseCase, PaymentMethodsUseCase } from './application/payment-catalog.use-cases';
-import { CancelPaymentUseCase, ConfirmPaymentUseCase, ReversePaymentUseCase } from './application/payment-decision.use-cases';
+import { CancelPaymentUseCase, ConfirmPaymentUseCase, DeletePaymentUseCase, ReversePaymentUseCase } from './application/payment-decision.use-cases';
 import { PaymentQueriesUseCase } from './application/payment-queries.use-case';
 import { PAYMENT_SETTINGS, PaymentSettings } from './application/payment-settings';
 import { RegisterPaymentUseCase } from './application/register-payment.use-case';
@@ -22,7 +23,7 @@ import { TypeOrmDebtorCreditRepository, TypeOrmPaymentRepository, TypeOrmPayment
 import { PaymentSettingsController, PaymentsController } from './presentation/payments.controller';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([PaymentOrmEntity, PaymentMethodOrmEntity]), UsersModule, CreditorAccountsModule],
+  imports: [TypeOrmModule.forFeature([PaymentOrmEntity, PaymentMethodOrmEntity]), UsersModule, CreditorAccountsModule, NegotiationsModule],
   controllers: [PaymentsController, PaymentSettingsController],
   providers: [
     {
@@ -39,6 +40,7 @@ import { PaymentSettingsController, PaymentsController } from './presentation/pa
     RegisterPaymentUseCase,
     ConfirmPaymentUseCase,
     CancelPaymentUseCase,
+    DeletePaymentUseCase,
     ReversePaymentUseCase,
     PaymentQueriesUseCase,
     PaymentMethodsUseCase,

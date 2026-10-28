@@ -6,6 +6,7 @@ import { UnitOfWork } from '@/shared/application/unit-of-work.port';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { ImportErrorReportWriter, ImportSummary, pick, RowError, SpreadsheetReader } from '../domain/spreadsheet.port';
+import { tenantQuery } from '@/infrastructure/database/transaction-context';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -49,7 +50,7 @@ export class ImportDebtorsUseCase {
     const [existing, orgIds, typeRows] = await Promise.all([
       this.debtors.existingIdentityKeys({ names: rows.map((r) => r.name), emails: rows.map((r) => r.email), phones: rows.map((r) => r.phone), nifs: rows.map((r) => r.nif) }),
       this.orgs.findIdsByNames(rows.map((r) => r.organization)),
-      this.ds.query('SELECT id, lower(name) AS key, is_company AS "isCompany" FROM debtor_types') as Promise<Array<{ id: number; key: string; isCompany: boolean }>>,
+      tenantQuery(this.ds, 'SELECT id, lower(name) AS key, is_company AS "isCompany" FROM debtor_types') as Promise<Array<{ id: number; key: string; isCompany: boolean }>>,
     ]);
     const types = new Map(typeRows.map((t) => [t.key, t]));
 

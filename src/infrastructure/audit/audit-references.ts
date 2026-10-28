@@ -1,4 +1,5 @@
 import { DataSource } from 'typeorm';
+import { tenantQuery } from '@/infrastructure/database/transaction-context';
 
 /**
  * Traduz ids guardados no payload da auditoria em nomes legíveis
@@ -75,7 +76,7 @@ export async function resolveAuditReferences<T extends Row>(ds: DataSource, rows
   await Promise.all(
     [...wanted].map(async ([kind, ids]) => {
       try {
-        const found: Array<{ id: number; label: string }> = await ds.query(SQL[kind], [[...ids]]);
+        const found: Array<{ id: number; label: string }> = await tenantQuery(ds, SQL[kind], [[...ids]]);
         found.forEach((f) => names.set(`${kind}:${f.id}`, f.label));
       } catch {
         /* tabela/coluna ausente numa instalação antiga: mantém o id */

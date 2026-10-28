@@ -37,8 +37,10 @@ export const MessageTypes = {
 export interface DebtorMessagePayload {
   debtorId: number;
   debtorName: string;
-  processId: number;
-  stepId: number;
+  processId?: number | null;
+  stepId?: number;
+  /** lembrete da régua master: execuções cobertas por esta mensagem (confirmadas outra vez antes de enviar) */
+  reminderExecutionIds?: number[];
   /** email ou telefone */
   to: string;
   subject?: string;

@@ -145,7 +145,8 @@ export class OutboxDispatcher implements OnApplicationBootstrap, BeforeApplicati
   private async process(m: ClaimedMessage): Promise<void> {
     const started = Date.now();
     const log = { messageId: m.id, type: m.type, attempt: m.attempts };
-    await RequestContext.run({ requestId: m.requestId ?? `outbox:${m.id}` }, async () => {
+    // a mensagem corre no contexto da empresa que a criou: as transacções dos handlers definem-na (RLS)
+    await RequestContext.run({ requestId: m.requestId ?? `outbox:${m.id}`, tenantId: m.tenantId ?? undefined }, async () => {
       try {
         const handlers = this.registry.handlersFor(m.type);
         if (!handlers.length) throw new PermanentMessageError(`Nenhum handler registado para '${m.type}'`);

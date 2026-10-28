@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { revealTemporaryPassword } from './create-user.use-case';
 import { AuditTrail } from '@/shared/application/audit-trail.port';
 import { auditDiff, prefixed } from '@/shared/application/audit-diff';
 import { EmailSendPayload, MessageTypes, Outbox } from '@/shared/application/outbox.port';
@@ -52,9 +54,10 @@ export class AdminResetPasswordUseCase {
     private readonly outbox: Outbox,
     private readonly uow: UnitOfWork,
     private readonly audit: AuditTrail,
+    private readonly cfg: ConfigService,
   ) {}
 
-  async execute(id: number): Promise<void> {
+  async execute(id: number): Promise<{ temporaryPassword?: string }> {
     const plain = generatePassword();
     const hash = await this.hasher.hash(plain);
     await this.uow.run(async () => {
@@ -68,6 +71,7 @@ export class AdminResetPasswordUseCase {
         payload: { to: user.email, subject: 'Palavra-passe redefinida', text: `A sua palavra-passe foi redefinida para: ${plain}` },
       });
     });
+    return { temporaryPassword: revealTemporaryPassword(this.cfg) ? plain : undefined };
   }
 }
 

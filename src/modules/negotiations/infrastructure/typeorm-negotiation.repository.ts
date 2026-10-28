@@ -73,7 +73,7 @@ export class TypeOrmNegotiationRepository extends BaseTypeOrmRepository implemen
   async create(
     i: NegotiationInput,
     createdById: number | null,
-    opts: { status?: 'ACTIVE' | 'PENDING_APPROVAL'; previousNegotiationId?: number } = {},
+    opts: { status?: 'ACTIVE' | 'PENDING_APPROVAL' | 'PENDING_CLIENT'; previousNegotiationId?: number; processesActive?: boolean; clientValidationExpiresAt?: Date | null } = {},
   ): Promise<Negotiation> {
     const status = opts.status ?? 'ACTIVE';
     let neg: Negotiation;
@@ -96,15 +96,17 @@ export class TypeOrmNegotiationRepository extends BaseTypeOrmRepository implemen
         status,
         startedAt: status === 'ACTIVE' ? new Date() : null,
         previousNegotiationId: opts.previousNegotiationId ?? null,
+        clientValidationExpiresAt: opts.clientValidationExpiresAt ?? null,
       }),
     );
     } catch (e) {
       // dois pedidos simultâneos para renegociar o mesmo acordo → o segundo falha aqui
-      if (isUniqueViolation(e, 'ux_negotiations_previous')) throw new ConflictError('Este acordo já foi renegociado');
+      if (isUniqueViolation(e, 'ux_negotiations_previous')) throw new ConflictError('Este acordo já foi renegociado ou já tem uma proposta de alteração à espera do cliente');
       throw e;
     }
     try {
-      await this.repo(NegotiationProcessOrmEntity).insert(i.processIds.map((processId) => ({ negotiationId: neg.id, processId, isActive: true })));
+      const isActive = opts.processesActive ?? true;
+      await this.repo(NegotiationProcessOrmEntity).insert(i.processIds.map((processId) => ({ negotiationId: neg.id, processId, isActive })));
     } catch (e) {
       // última barreira contra corrida: índice único parcial ux_negotiation_processes_active
       if (isUniqueViolation(e, 'ux_negotiation_processes_active')) throw new ConflictError('Um dos processos já está numa negociação activa');
@@ -138,7 +140,7 @@ export class TypeOrmNegotiationRepository extends BaseTypeOrmRepository implemen
   async cancel(id: number, expectedVersion: number): Promise<boolean> {
     const [, affected] = await this.manager.query(
       `UPDATE negotiations SET status = 'CANCELLED', cancelled_at = now(), version = version + 1, updated_at = now()
-        WHERE id = $1 AND version = $2 AND status IN ('ACTIVE','PENDING_APPROVAL')`,
+        WHERE id = $1 AND version = $2 AND status IN ('ACTIVE','PENDING_APPROVAL','PENDING_CLIENT')`,
       [id, expectedVersion],
     );
     if (!affected) return false;
@@ -147,7 +149,7 @@ export class TypeOrmNegotiationRepository extends BaseTypeOrmRepository implemen
   }
 
   /** liberta os processos (podem voltar a ser negociados) e cancela as prestações em aberto */
-  private async releaseProcessesAndInstallments(id: number): Promise<void> {
+  async releaseProcessesAndInstallments(id: number): Promise<void> {
     await this.manager.query('UPDATE negotiation_processes SET is_active = false WHERE negotiation_id = $1', [id]);
     await this.manager.query(
       `UPDATE negotiation_installments SET status = 'CANCELLED', version = version + 1, updated_at = now()
@@ -156,14 +158,23 @@ export class TypeOrmNegotiationRepository extends BaseTypeOrmRepository implemen
     );
   }
 
-  async approve(id: number, expectedVersion: number, approverId: number): Promise<boolean> {
+  async approve(id: number, expectedVersion: number, approverId: number, clientValidationExpiresAt: Date): Promise<boolean> {
     const [, n] = await this.manager.query(
-      `UPDATE negotiations SET status = 'ACTIVE', authorized_by_id = $3, approved_at = now(), started_at = now(),
+      `UPDATE negotiations SET status = 'PENDING_CLIENT', authorized_by_id = $3, approved_at = now(), client_validation_expires_at = $4,
               version = version + 1, updated_at = now()
         WHERE id = $1 AND version = $2 AND status = 'PENDING_APPROVAL'`,
-      [id, expectedVersion, approverId],
+      [id, expectedVersion, approverId, clientValidationExpiresAt],
     );
     return n > 0;
+  }
+
+  async activateProcesses(id: number): Promise<void> {
+    try {
+      await this.manager.query('UPDATE negotiation_processes SET is_active = true WHERE negotiation_id = $1', [id]);
+    } catch (e) {
+      if (isUniqueViolation(e, 'ux_negotiation_processes_active')) throw new ConflictError('Um dos processos já está noutro acordo activo');
+      throw e;
+    }
   }
 
   async reject(id: number, expectedVersion: number, approverId: number, reason: string): Promise<boolean> {

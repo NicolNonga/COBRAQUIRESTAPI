@@ -17,6 +17,8 @@ export class OutboxMessageOrmEntity {
   @Column({ type: 'timestamptz', nullable: true }) lockedUntil: Date | null;
   @Column({ type: 'text', nullable: true }) lastError: string | null;
   @Column({ type: 'varchar', length: 64, nullable: true }) requestId: string | null;
+  /** empresa que originou a mensagem; o handler corre no contexto dela (null = plataforma) */
+  @Column({ type: 'int', nullable: true }) tenantId: number | null;
   @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
   @Column({ type: 'timestamptz', nullable: true }) processedAt: Date | null;
 }

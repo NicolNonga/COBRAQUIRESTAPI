@@ -48,5 +48,7 @@ export const jwtModule = JwtModule.registerAsync({
     U.ResetPasswordUseCase,
     U.GetMeUseCase,
   ],
+  // usados pela área da plataforma (bloqueio de login e convite do primeiro administrador)
+  exports: [PasswordResetTokenRepository, LoginAttemptRepository],
 })
 export class AuthModule {}

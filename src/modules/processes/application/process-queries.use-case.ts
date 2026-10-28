@@ -10,6 +10,8 @@ export interface ProcessSearch {
   search?: string;
   sort?: Sort<ProcessField>[];
   states?: ProcessStateCode[];
+  /** um processo em concreto (abrir pelo painel ou por uma notificação) */
+  id?: number;
   debtorId?: number;
   assignedUserId?: number;
   unassigned?: boolean;
@@ -32,6 +34,7 @@ export class ProcessQueriesUseCase {
       Criteria.for<ProcessField>()
         .visibleTo(f.scope)
         .add('state', f.states, FilterOperator.IN)
+        .add('id', f.id)
         .add('debtorId', f.debtorId)
         .add('assignedUserId', f.assignedUserId)
         .add('assignedUserId', f.unassigned === undefined ? undefined : f.unassigned, FilterOperator.IS_NULL)

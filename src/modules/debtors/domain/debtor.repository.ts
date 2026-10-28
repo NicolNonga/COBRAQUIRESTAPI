@@ -70,5 +70,6 @@ export abstract class DebtorQueries {
   abstract withoutWalletDropdown(): Promise<Array<{ id: number; name: string }>>;
   abstract dashboard(): Promise<DebtorDashboard>;
   /** dívida de UM devedor (1 query agregada sobre as facturas) */
-  abstract debtSummary(debtorId: number): Promise<DebtorDebtSummary>;
+  /** null = o devedor não existe (ou é de outra empresa) */
+  abstract debtSummary(debtorId: number): Promise<DebtorDebtSummary | null>;
 }

@@ -3,6 +3,7 @@ import { InvoiceStateCode, StateCatalog } from '@/modules/catalogs/domain/state-
 import { AuditTrail } from '@/shared/application/audit-trail.port';
 import { Clock } from '@/shared/application/clock.port';
 import { InvoiceRepository } from '../domain/invoice.repository';
+import { luandaDate } from '@/shared/domain/luanda-date';
 
 /** Estados a partir dos quais uma factura pode passar a "vencida". */
 const OPEN_STATES = [InvoiceStateCode.PENDING, InvoiceStateCode.IN_PROGRESS];
@@ -22,7 +23,8 @@ export class MarkOverdueInvoicesUseCase {
   async execute(): Promise<number> {
     const overdueId = await this.states.invoiceStateId(InvoiceStateCode.OVERDUE);
     const openIds = await Promise.all(OPEN_STATES.map((c) => this.states.invoiceStateId(c)));
-    const today = this.clock.now().toISOString().slice(0, 10);
+    // dia de Luanda: a factura passa a vencida à meia-noite de Luanda (em UTC só à 01:00)
+    const today = luandaDate(this.clock.now());
     const n = await this.invoices.markOverdue(overdueId, openIds, today);
     if (n > 0) {
       await this.audit.record({ action: 'INVOICES_MARKED_OVERDUE', entity: 'invoice', payload: { count: n, today } });

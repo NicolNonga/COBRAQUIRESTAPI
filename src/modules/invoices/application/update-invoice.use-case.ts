@@ -8,6 +8,7 @@ import { BusinessRuleError, NotFoundError } from '@/shared/domain/errors';
 import { Money } from '@/shared/domain/money';
 import { addDays } from '../domain/invoice';
 import { InvoiceChanges, InvoiceRepository } from '../domain/invoice.repository';
+import { luandaDate } from '@/shared/domain/luanda-date';
 
 export interface UpdateInvoiceInput {
   refencence_number: string;
@@ -76,7 +77,7 @@ export class UpdateInvoiceUseCase {
       };
       // estado acompanha o novo vencimento (só entre estados abertos)
       if (OPEN_STATES.has(cur.stateCode)) {
-        const today = this.clock.now().toISOString().slice(0, 10);
+        const today = luandaDate(this.clock.now());
         const target = dueDate < today ? InvoiceStateCode.OVERDUE : InvoiceStateCode.IN_PROGRESS;
         if (target !== cur.stateCode) changes.invoiceStateId = await this.states.invoiceStateId(target);
       }

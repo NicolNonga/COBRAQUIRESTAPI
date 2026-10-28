@@ -12,7 +12,9 @@ import {
 import { decimalTransformer } from '@/infrastructure/database/decimal.transformer';
 import { ProcessOrmEntity } from '@/modules/processes/infrastructure/process.orm-entities';
 
-export const NEGOTIATION_STATUSES = ['PENDING_APPROVAL', 'ACTIVE', 'REJECTED', 'CANCELLED', 'COMPLETED', 'BROKEN', 'RENEGOTIATED'] as const;
+export const NEGOTIATION_STATUSES = [
+  'PENDING_APPROVAL', 'PENDING_CLIENT', 'ACTIVE', 'REJECTED', 'REJECTED_BY_CLIENT', 'EXPIRED', 'CANCELLED', 'COMPLETED', 'BROKEN', 'RENEGOTIATED',
+] as const;
 export type NegotiationStatus = (typeof NEGOTIATION_STATUSES)[number];
 export type InstallmentStatus = 'PENDING' | 'PAID' | 'OVERDUE' | 'CANCELLED';
 
@@ -51,6 +53,14 @@ export class NegotiationOrmEntity {
   @Column({ type: 'int', nullable: true }) brokenById: number | null;
   @Column({ type: 'text', nullable: true }) breakReason: string | null;
   @Column({ type: 'timestamptz', nullable: true }) renegotiatedAt: Date | null;
+  /** validação pelo cliente (PENDING_CLIENT): até quando, como confirmou ou porque recusou */
+  @Column({ type: 'timestamptz', nullable: true }) clientValidationExpiresAt: Date | null;
+  @Column({ type: 'timestamptz', nullable: true }) clientConfirmedAt: Date | null;
+  @Column({ type: 'varchar', length: 10, nullable: true }) clientConfirmationVia: 'LINK' | 'PAYMENT' | 'MANUAL' | null;
+  @Column({ type: 'timestamptz', nullable: true }) clientRejectedAt: Date | null;
+  @Column({ type: 'varchar', length: 20, nullable: true }) clientRejectionReason: 'DECLINED' | 'NOT_RECOGNIZED' | null;
+  @Column({ type: 'text', nullable: true }) clientRejectionNotes: string | null;
+  @Column({ type: 'timestamptz', nullable: true }) expiredAt: Date | null;
   /** lock optimista para alterações futuras (pagamentos, cancelamento) */
   @VersionColumn() version: number;
   @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
